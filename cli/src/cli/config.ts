@@ -107,6 +107,21 @@ export function resolveConfigFilePath(options: ConfigPathOptions = {}): string {
   );
 }
 
+export function resolveConfigDirPath(options: ConfigPathOptions = {}): string {
+  return path.dirname(resolveConfigFilePath(options));
+}
+
+export async function ensureConfigDir(
+  configDir: string,
+  platform: NodeJS.Platform = process.platform,
+): Promise<string> {
+  await fs.mkdir(configDir, { recursive: true, mode: CONFIG_DIR_MODE });
+  if (platform !== PLATFORM_WIN32) {
+    await fs.chmod(configDir, CONFIG_DIR_MODE);
+  }
+  return configDir;
+}
+
 export function validateConfigValues(
   relayUrl: string,
   secret: string,
@@ -202,9 +217,9 @@ export async function saveStoredConfig(
   return validated;
 }
 
-export async function resolveEffectiveConfig(
+export async function resolveOptionalEffectiveConfig(
   options: ConfigPathOptions = {},
-): Promise<ResolvedDirpeekConfig> {
+): Promise<ResolvedDirpeekConfig | null> {
   const env = options.env ?? process.env;
   const configPath = resolveConfigFilePath(options);
   const envRelayUrl = getTrimmedEnvValue(env, ENV_VAR_RELAY_URL);
@@ -220,7 +235,7 @@ export async function resolveEffectiveConfig(
 
   const stored = await loadStoredConfig(configPath);
   if (stored === null && envRelayUrl === undefined && envSecret === undefined) {
-    throw new CliConfigError(ERROR_MESSAGE_MISSING_CONFIG);
+    return null;
   }
 
   const effectiveRelayUrl = envRelayUrl ?? stored?.relayUrl;
@@ -238,4 +253,14 @@ export async function resolveEffectiveConfig(
     ...validated,
     configPath,
   };
+}
+
+export async function resolveEffectiveConfig(
+  options: ConfigPathOptions = {},
+): Promise<ResolvedDirpeekConfig> {
+  const resolved = await resolveOptionalEffectiveConfig(options);
+  if (resolved === null) {
+    throw new CliConfigError(ERROR_MESSAGE_MISSING_CONFIG);
+  }
+  return resolved;
 }

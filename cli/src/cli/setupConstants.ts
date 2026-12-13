@@ -1,4 +1,5 @@
 export const RELAY_DIR_NAME = "relay";
+export const RELAY_WORKER_NAME = "dirpeek-relay";
 export const WRANGLER_CONFIG_FILE_NAME = "wrangler.toml";
 export const PACKAGE_JSON_FILE_NAME = "package.json";
 export const WRANGLER_PACKAGE_JSON_SPECIFIER = "wrangler/package.json";
@@ -11,8 +12,11 @@ export const STDIO_IGNORE = "ignore" as const;
 export const WRANGLER_SUBCOMMAND_WHOAMI = "whoami";
 export const WRANGLER_SUBCOMMAND_LOGIN = "login";
 export const WRANGLER_SUBCOMMAND_DEPLOY = "deploy";
+export const WRANGLER_SUBCOMMAND_DELETE = "delete";
 export const WRANGLER_SUBCOMMAND_SECRET = "secret";
 export const WRANGLER_SUBCOMMAND_PUT = "put";
+export const WRANGLER_FLAG_NAME = "--name";
+export const WRANGLER_FLAG_FORCE = "--force";
 
 export const ANSI_CSI_PATTERN = /\u001b\[[0-9;?]*[ -/]*[@-~]/g;
 export const ANSI_OSC_PATTERN = /\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g;
@@ -23,6 +27,8 @@ export const WORKERS_DEV_HOST_SUFFIX = ".workers.dev";
 export const HTTPS_PROTOCOL = "https:";
 export const WRANGLER_NOT_AUTHENTICATED_PATTERN =
   /you are not authenticated|not logged in|please run `wrangler login`/i;
+export const WRANGLER_WORKER_NOT_FOUND_PATTERN =
+  /could not find|does not exist|not found|no script|10007/i;
 
 export const HTTP_METHOD_GET = "GET";
 export const HEALTH_OK_FIELD = "ok";
@@ -53,15 +59,17 @@ export const SETUP_STEP_PERSIST = 5;
 export const SETUP_TOTAL_STEPS = 5;
 
 export const ERROR_MESSAGE_NON_INTERACTIVE_SETUP =
-  "\"dirpeek setup\" requires an interactive terminal for Cloudflare sign-in. For non-interactive setup, run \"dirpeek init --relay-url <url> --secret <secret>\" (or --generate-secret).";
+  "Cloudflare relay setup via \"dirpeek perma\" requires an interactive terminal for Cloudflare sign-in. For non-interactive setup, run \"dirpeek init --relay-url <url> --secret <secret>\" (or --generate-secret).";
 export const ERROR_MESSAGE_RELAY_DIR_NOT_FOUND =
   "Could not locate the bundled dirpeek relay directory (missing wrangler.toml). Set DIRPEEK_RELAY_DIR to your relay directory or reinstall dirpeek.";
 export const ERROR_MESSAGE_WRANGLER_UNAVAILABLE =
-  "Cloudflare Wrangler is not installed or could not be resolved. Run \"npm install\" in the dirpeek workspace (or install wrangler) and retry \"dirpeek setup\".";
+  "Cloudflare Wrangler is not installed or could not be resolved. Run \"npm install\" in the dirpeek workspace (or install wrangler) and retry \"dirpeek perma\".";
 export const ERROR_MESSAGE_CLOUDFLARE_LOGIN_FAILED =
-  "Cloudflare login failed or was cancelled. Re-run \"dirpeek setup\" when ready to sign in.";
+  "Cloudflare login failed or was cancelled. Re-run \"dirpeek perma\" when ready to sign in.";
 export const ERROR_MESSAGE_RELAY_DEPLOY_FAILED =
-  "Failed to deploy the dirpeek relay to Cloudflare Workers. Review the Wrangler output above and retry \"dirpeek setup\".";
+  "Failed to deploy the dirpeek relay to Cloudflare Workers. Review the Wrangler output above and retry \"dirpeek perma\".";
+export const ERROR_MESSAGE_RELAY_DELETE_FAILED =
+  "Failed to delete the remote Cloudflare Worker \"dirpeek-relay\".";
 export const ERROR_MESSAGE_DEPLOY_URL_NOT_FOUND =
   "Wrangler deploy completed, but no https://*.workers.dev URL was found in its output.";
 export const ERROR_MESSAGE_SECRET_UPLOAD_FAILED =

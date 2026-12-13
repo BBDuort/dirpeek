@@ -4,19 +4,23 @@ import { NEWLINE_CHAR } from "../constants.js";
 import { parseCliArgs } from "./args.js";
 import { CLI_EXIT_ERROR, CLI_EXIT_OK } from "./constants.js";
 import {
+  formatCommandMenuText,
   formatHelpText,
   formatInitHelpText,
+  formatPermaHelpText,
+  formatPermaResetHelpText,
   formatSetupHelpText,
+  formatTempHelpText,
   formatUrlHelpText,
   formatVersionText,
   redactSecretFromText,
 } from "./format.js";
 import { runInitCommand } from "./initCommand.js";
-import {
-  createProcessSignalRegistrar,
-  runLatchCommand,
-} from "./latchCommand.js";
+import { createProcessSignalRegistrar } from "./latchCommand.js";
+import { runPermaCommand } from "./permaCommand.js";
+import { runPermaResetCommand } from "./permaResetCommand.js";
 import { runSetupCommand } from "./setupCommand.js";
+import { runTempCommand } from "./tempCommand.js";
 import type { CliIo, CliRunDependencies } from "./types.js";
 import { runUrlCommand } from "./urlCommand.js";
 
@@ -41,6 +45,7 @@ export async function runCli(
   const env = deps.env ?? process.env;
   const cwd = deps.cwd ?? process.cwd();
   const platform = deps.platform ?? process.platform;
+  const arch = deps.arch ?? process.arch;
   const homeDir = deps.homeDir ?? os.homedir();
   const registerSignalHandlers =
     deps.registerSignalHandlers ?? createProcessSignalRegistrar();
@@ -49,6 +54,11 @@ export async function runCli(
     const command = parseCliArgs(argv);
 
     switch (command.kind) {
+      case "menu": {
+        writeLine(io.stdout, formatCommandMenuText());
+        return CLI_EXIT_OK;
+      }
+
       case "help": {
         writeLine(io.stdout, formatHelpText());
         return CLI_EXIT_OK;
@@ -61,6 +71,21 @@ export async function runCli(
 
       case "setup_help": {
         writeLine(io.stdout, formatSetupHelpText());
+        return CLI_EXIT_OK;
+      }
+
+      case "temp_help": {
+        writeLine(io.stdout, formatTempHelpText());
+        return CLI_EXIT_OK;
+      }
+
+      case "perma_help": {
+        writeLine(io.stdout, formatPermaHelpText());
+        return CLI_EXIT_OK;
+      }
+
+      case "perma_reset_help": {
+        writeLine(io.stdout, formatPermaResetHelpText());
         return CLI_EXIT_OK;
       }
 
@@ -88,10 +113,60 @@ export async function runCli(
         return await runSetupCommand({
           env,
           platform,
+          arch,
           homeDir,
           io,
+          ...(deps.ensureCloudflared !== undefined
+            ? { ensureCloudflared: deps.ensureCloudflared }
+            : {}),
+          ...(deps.fetchImpl !== undefined
+            ? { fetchImpl: deps.fetchImpl }
+            : {}),
+        });
+      }
+
+      case "temp": {
+        return await runTempCommand({
+          command,
+          cwd,
+          env,
+          platform,
+          arch,
+          homeDir,
+          io,
+          registerSignalHandlers,
+          ...(deps.ensureCloudflared !== undefined
+            ? { ensureCloudflared: deps.ensureCloudflared }
+            : {}),
+          ...(deps.startQuickTunnel !== undefined
+            ? { startQuickTunnel: deps.startQuickTunnel }
+            : {}),
+          ...(deps.fetchImpl !== undefined
+            ? { fetchImpl: deps.fetchImpl }
+            : {}),
+          ...(deps.copyToClipboard !== undefined
+            ? { copyToClipboard: deps.copyToClipboard }
+            : {}),
+          ...(deps.generateSecret !== undefined
+            ? { generateSecret: deps.generateSecret }
+            : {}),
+        });
+      }
+
+      case "perma": {
+        return await runPermaCommand({
+          command,
+          cwd,
+          env,
+          platform,
+          homeDir,
+          io,
+          registerSignalHandlers,
           ...(deps.runWrangler !== undefined
             ? { runWrangler: deps.runWrangler }
+            : {}),
+          ...(deps.createRelayClient !== undefined
+            ? { createRelayClient: deps.createRelayClient }
             : {}),
           ...(deps.fetchImpl !== undefined
             ? { fetchImpl: deps.fetchImpl }
@@ -106,6 +181,22 @@ export async function runCli(
         });
       }
 
+      case "perma_reset": {
+        return await runPermaResetCommand({
+          command,
+          env,
+          platform,
+          homeDir,
+          io,
+          ...(deps.runWrangler !== undefined
+            ? { runWrangler: deps.runWrangler }
+            : {}),
+          ...(deps.confirmReset !== undefined
+            ? { confirmReset: deps.confirmReset }
+            : {}),
+        });
+      }
+
       case "url": {
         return await runUrlCommand({
           command,
@@ -116,18 +207,6 @@ export async function runCli(
           ...(deps.copyToClipboard !== undefined
             ? { copyToClipboard: deps.copyToClipboard }
             : {}),
-        });
-      }
-
-      case "latch": {
-        return await runLatchCommand({
-          command,
-          cwd,
-          env,
-          platform,
-          homeDir,
-          io,
-          registerSignalHandlers,
         });
       }
     }

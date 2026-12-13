@@ -4,6 +4,32 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 ## [Unreleased]
 
+## [v0.3.0] - 2026-12-14
+
+### Added
+
+- `dirpeek temp [directory] [--reveal]` shares a folder through a local loopback MCP server and a managed cloudflared Quick Tunnel without requiring a Cloudflare account, with automatic URL clipboard copy, masked audit output, and shutdown cleanup.
+- Interactive temporary-session hotkeys: `c` re-copies the URL, `r` explicitly reveals it once, and `Ctrl+C` stops sharing; terminal raw mode is restored on exit.
+- Local Streamable HTTP MCP server sharing the existing read-only dispatcher, with path-token or Bearer authentication, CORS preflight, liveness checks, JSON-RPC validation, request/response byte caps, and structured audit events.
+- Cross-platform cloudflared discovery through `DIRPEEK_CLOUDFLARED_PATH`, the managed config-directory binary, or PATH; automatic platform-specific downloads with a 180-second timeout, size caps, atomic installation, and temporary-file cleanup.
+- Shell-free Quick Tunnel lifecycle management, trycloudflare.com URL extraction, bounded startup/shutdown waits, and cleanup after tunnel failures.
+- `dirpeek perma [directory]` latches immediately when configured, or offers interactive setup of a new Cloudflare relay or connection to an existing one, then stays latched without a second command.
+- `dirpeek perma reset [--yes | -y]` deletes the named dirpeek-relay Worker and local config after confirmation or an explicit confirmation flag, handles already-absent resources, and preserves the managed cloudflared binary.
+- Automated tests for cloudflared discovery/installation, tunnel lifecycle, local HTTP authentication and payload limits, temporary-session hotkeys and cleanup, permanent onboarding, and reset behavior.
+
+### Changed
+
+- CLI command migration: bare `dirpeek` now prints a menu and exits without network calls; replace `dirpeek [directory]` folder latching with `dirpeek temp [directory]` or `dirpeek perma [directory]`. Unknown top-level arguments now report actionable usage hints.
+- `dirpeek setup` now prepares the private local config directory and ensures cloudflared is available without a cloud account. The previous Cloudflare deployment workflow moves to first-run `dirpeek perma` onboarding.
+- Updated help, startup banners, README, architecture, and security documentation for both transports, credential masking, and local management commands. Phase 2 `/view/` remains planned.
+- Aligned root, shared, CLI, and relay package versions, lockfile entries, and `SERVER_VERSION` to `0.3.0`.
+
+### Security
+
+- Temporary sessions bind only to `127.0.0.1` on an ephemeral port and generate a fresh 32-byte random token. Authentication compares SHA-256 digests with `timingSafeEqual`, rejects query-string credentials, and requires both path and Bearer credentials to match when supplied together.
+- Temporary-session tokens are omitted from cloudflared process arguments and masked in normal terminal output; raw and URL-encoded token forms are redacted from session errors and audit lines. Full URLs are shown only through explicit reveal controls.
+- Temporary HTTP responses include no-store/no-index headers, unknown routes return empty 404 responses, and both transports retain the same four read-only MCP tools and local security fence. Setup, installation, and reset remain local CLI management actions.
+
 ## [v0.2.0] - 2026-12-14
 
 ### Added

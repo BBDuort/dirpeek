@@ -26,6 +26,7 @@ import { loadStoredConfig } from "../src/cli/config.js";
 import {
   CLI_EXIT_ERROR,
   CLI_EXIT_OK,
+  COMMAND_PERMA,
   CONFIG_FILE_NAME,
   ENV_VAR_CONFIG,
   ENV_VAR_RELAY_URL,
@@ -171,10 +172,10 @@ afterEach(async () => {
 });
 
 describe("CLI argument parsing", () => {
-  it("parses help, version, init, and latch commands", () => {
-    expect(parseCliArgs([])).toEqual({ kind: "latch" });
-    expect(parseCliArgs(["./workspace"])).toEqual({
-      kind: "latch",
+  it("parses bare menu, help, version, init, and perma commands", () => {
+    expect(parseCliArgs([])).toEqual({ kind: "menu" });
+    expect(parseCliArgs([COMMAND_PERMA, "./workspace"])).toEqual({
+      kind: "perma",
       directory: "./workspace",
     });
     expect(parseCliArgs([FLAG_HELP_LONG])).toEqual({ kind: "help" });
@@ -212,7 +213,7 @@ describe("CLI argument parsing", () => {
     });
   });
 
-  it("rejects conflicting flags, unknown options, and extra arguments", () => {
+  it("rejects conflicting flags, unknown options, and unrecognized top-level arguments", () => {
     expect(() =>
       parseCliArgs([
         "init",
@@ -224,7 +225,15 @@ describe("CLI argument parsing", () => {
       ]),
     ).toThrow(CliUsageError);
     expect(() => parseCliArgs(["--unknown"])).toThrow(CliUsageError);
+    expect(() => parseCliArgs(["./workspace"])).toThrow(CliUsageError);
+    expect(() => parseCliArgs(["foo"])).toThrow(CliUsageError);
     expect(() => parseCliArgs(["dir-one", "dir-two"])).toThrow(CliUsageError);
+    try {
+      parseCliArgs(["./some-dir"]);
+    } catch (error) {
+      expect((error as Error).message).toContain("dirpeek temp [directory]");
+      expect((error as Error).message).toContain("dirpeek perma [directory]");
+    }
     expect(() => parseCliArgs(["init", "--bad-flag"])).toThrow(CliUsageError);
     expect(() => parseCliArgs(["init", "positional"])).toThrow(CliUsageError);
     expect(() => parseCliArgs(["init", FLAG_RELAY_URL])).toThrow(CliUsageError);
@@ -326,11 +335,33 @@ describe("CLI startup banner and live audit formatter", () => {
 });
 
 describe("CLI commands and process lifecycle", () => {
-  it("prints help and version cleanly", async () => {
+  it("prints bare command menu, help, and version cleanly without requiring config", async () => {
+    const dir = await makeTempDir();
+    const missingConfigPath = path.join(dir, "does-not-exist.json");
+    const menuIo = createCapturedIo();
+    const menuCode = await runCli([], {
+      io: menuIo.io,
+      cwd: dir,
+      env: { [ENV_VAR_CONFIG]: missingConfigPath },
+    });
+    expect(menuCode).toBe(CLI_EXIT_OK);
+    expect(menuIo.getStderr()).toBe("");
+    const menuOutput = menuIo.getStdout();
+    expect(menuOutput).toContain("dirpeek temp");
+    expect(menuOutput).toContain("dirpeek perma");
+    expect(menuOutput).toContain("dirpeek perma reset");
+    expect(menuOutput).toContain("dirpeek setup");
+    expect(menuOutput).toContain("dirpeek url");
+    expect(menuOutput).toContain("dirpeek init");
+    expect(menuOutput).toContain(FLAG_HELP_LONG);
+    expect(menuOutput).toContain(FLAG_VERSION_LONG);
+
     const helpIo = createCapturedIo();
     const helpCode = await runCli([FLAG_HELP_LONG], { io: helpIo.io });
     expect(helpCode).toBe(CLI_EXIT_OK);
-    expect(helpIo.getStdout()).toContain("dirpeek [directory]");
+    expect(helpIo.getStdout()).toContain("dirpeek temp [directory]");
+    expect(helpIo.getStdout()).toContain("dirpeek perma [directory]");
+    expect(helpIo.getStdout()).toContain("dirpeek perma reset");
     expect(helpIo.getStdout()).toContain("dirpeek init");
 
     const versionIo = createCapturedIo();
@@ -412,12 +443,12 @@ describe("CLI commands and process lifecycle", () => {
     expect(loadedInteractive?.secret.length).toBe(EXPECTED_GENERATED_HEX_LENGTH);
   });
 
-  it("fails cleanly on missing config or invalid target directories", async () => {
+  it("fails cleanly on missing config or invalid target directories for perma", async () => {
     const dir = await makeTempDir();
     const missingConfigPath = path.join(dir, "does-not-exist.json");
 
     const missingConfigIo = createCapturedIo();
-    const missingConfigCode = await runCli([], {
+    const missingConfigCode = await runCli([COMMAND_PERMA], {
       io: missingConfigIo.io,
       cwd: dir,
       env: { [ENV_VAR_CONFIG]: missingConfigPath },
@@ -426,15 +457,18 @@ describe("CLI commands and process lifecycle", () => {
     expect(missingConfigIo.getStderr()).toContain("dirpeek init");
 
     const badDirIo = createCapturedIo();
-    const badDirCode = await runCli([path.join(dir, "missing-subdir")], {
-      io: badDirIo.io,
-      cwd: dir,
-      env: {
-        [ENV_VAR_CONFIG]: missingConfigPath,
-        [ENV_VAR_RELAY_URL]: TEST_RELAY_URL,
-        [RELAY_SECRET_ENV_VAR]: TEST_SECRET,
+    const badDirCode = await runCli(
+      [COMMAND_PERMA, path.join(dir, "missing-subdir")],
+      {
+        io: badDirIo.io,
+        cwd: dir,
+        env: {
+          [ENV_VAR_CONFIG]: missingConfigPath,
+          [ENV_VAR_RELAY_URL]: TEST_RELAY_URL,
+          [RELAY_SECRET_ENV_VAR]: TEST_SECRET,
+        },
       },
-    });
+    );
     expect(badDirCode).toBe(CLI_EXIT_ERROR);
     expect(badDirIo.getStderr()).toContain("Target directory not found");
     expect(badDirIo.getStderr()).not.toContain(TEST_SECRET);
@@ -442,7 +476,7 @@ describe("CLI commands and process lifecycle", () => {
     const fileTarget = path.join(dir, "not-a-dir.txt");
     await fs.writeFile(fileTarget, "hello", UTF8_ENCODING);
     const fileTargetIo = createCapturedIo();
-    const fileTargetCode = await runCli([fileTarget], {
+    const fileTargetCode = await runCli([COMMAND_PERMA, fileTarget], {
       io: fileTargetIo.io,
       cwd: dir,
       env: {
@@ -485,7 +519,7 @@ describe("CLI commands and process lifecycle", () => {
 
     const signalHolder: { trigger?: (signal: NodeJS.Signals) => void } = {};
     const capturedIo = createCapturedIo();
-    const runPromise = runCli([ws.root], {
+    const runPromise = runCli([COMMAND_PERMA, ws.root], {
       io: capturedIo.io,
       env: {
         [ENV_VAR_RELAY_URL]: `http://${LOCALHOST_HOST}:${address.port}`,
@@ -588,7 +622,7 @@ describe("CLI commands and process lifecycle", () => {
     });
 
     const replaceIo = createCapturedIo();
-    const replaceCode = await runCli([ws.root], {
+    const replaceCode = await runCli([COMMAND_PERMA, ws.root], {
       io: replaceIo.io,
       env: {
         [ENV_VAR_RELAY_URL]: `http://${LOCALHOST_HOST}:${wsAddress.port}`,
@@ -615,7 +649,7 @@ describe("CLI commands and process lifecycle", () => {
     const authAddress = authServer.address() as AddressInfo;
 
     const authIo = createCapturedIo();
-    const authCode = await runCli([ws.root], {
+    const authCode = await runCli([COMMAND_PERMA, ws.root], {
       io: authIo.io,
       env: {
         [ENV_VAR_RELAY_URL]: `http://${LOCALHOST_HOST}:${authAddress.port}`,

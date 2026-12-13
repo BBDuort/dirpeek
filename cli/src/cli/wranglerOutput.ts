@@ -9,6 +9,7 @@ import {
   WORKERS_DEV_HOST_SUFFIX,
   WORKERS_DEV_URL_PATTERN,
   WRANGLER_NOT_AUTHENTICATED_PATTERN,
+  WRANGLER_WORKER_NOT_FOUND_PATTERN,
 } from "./setupConstants.js";
 import type { WranglerRunResult } from "./types.js";
 
@@ -24,6 +25,16 @@ export function isWranglerAuthenticated(result: WranglerRunResult): boolean {
     `${result.stdout}${NEWLINE_CHAR}${result.stderr}`,
   );
   return !WRANGLER_NOT_AUTHENTICATED_PATTERN.test(combined);
+}
+
+export function isWranglerWorkerNotFound(result: WranglerRunResult): boolean {
+  if (result.exitCode === CLI_EXIT_OK) {
+    return false;
+  }
+  const combined = stripAnsiCodes(
+    `${result.stdout}${NEWLINE_CHAR}${result.stderr}`,
+  );
+  return WRANGLER_WORKER_NOT_FOUND_PATTERN.test(combined);
 }
 
 export function extractWorkersDevUrl(

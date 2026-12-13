@@ -2,7 +2,9 @@ import { ONE, ZERO } from "../constants.js";
 import {
   COMMAND_HELP,
   COMMAND_INIT,
+  COMMAND_PERMA,
   COMMAND_SETUP,
+  COMMAND_TEMP,
   COMMAND_URL,
   ERROR_MESSAGE_CONFLICTING_SECRET_FLAGS,
   ERROR_MESSAGE_CONFLICTING_URL_FLAGS,
@@ -18,6 +20,9 @@ import {
   FLAG_SECRET_PREFIX,
   FLAG_VERSION_LONG,
   FLAG_VERSION_SHORT,
+  FLAG_YES_LONG,
+  FLAG_YES_SHORT,
+  SUBCOMMAND_RESET,
 } from "./constants.js";
 import { CliUsageError } from "./errors.js";
 import type { ParsedCliCommand } from "./types.js";
@@ -120,6 +125,43 @@ function parseSetupArgs(args: readonly string[]): ParsedCliCommand {
   return { kind: "setup" };
 }
 
+function parseTempArgs(args: readonly string[]): ParsedCliCommand {
+  let directory: string | undefined;
+  let reveal = false;
+
+  for (let index = ZERO; index < args.length; index += ONE) {
+    const token = args[index];
+    if (token === undefined) {
+      continue;
+    }
+
+    if (token === FLAG_HELP_LONG || token === FLAG_HELP_SHORT) {
+      return { kind: "temp_help" };
+    }
+
+    if (token === FLAG_REVEAL) {
+      reveal = true;
+      continue;
+    }
+
+    if (token.startsWith(FLAG_PREFIX)) {
+      throw new CliUsageError(`Unknown option for temp: ${token}`);
+    }
+
+    if (directory !== undefined) {
+      throw new CliUsageError(`Unexpected argument for temp: ${token}`);
+    }
+
+    directory = token;
+  }
+
+  return {
+    kind: "temp",
+    ...(directory !== undefined ? { directory } : {}),
+    reveal,
+  };
+}
+
 function parseUrlArgs(args: readonly string[]): ParsedCliCommand {
   let copy = false;
   let reveal = false;
@@ -161,14 +203,80 @@ function parseUrlArgs(args: readonly string[]): ParsedCliCommand {
   };
 }
 
+function parsePermaResetArgs(args: readonly string[]): ParsedCliCommand {
+  let yes = false;
+
+  for (let index = ZERO; index < args.length; index += ONE) {
+    const token = args[index];
+    if (token === undefined) {
+      continue;
+    }
+
+    if (token === FLAG_HELP_LONG || token === FLAG_HELP_SHORT) {
+      return { kind: "perma_reset_help" };
+    }
+
+    if (token === FLAG_YES_LONG || token === FLAG_YES_SHORT) {
+      yes = true;
+      continue;
+    }
+
+    if (token.startsWith(FLAG_PREFIX)) {
+      throw new CliUsageError(`Unknown option for perma reset: ${token}`);
+    }
+
+    throw new CliUsageError(`Unexpected argument for perma reset: ${token}`);
+  }
+
+  return {
+    kind: "perma_reset",
+    yes,
+  };
+}
+
+function parsePermaArgs(args: readonly string[]): ParsedCliCommand {
+  const first = args[ZERO];
+  if (first === SUBCOMMAND_RESET) {
+    return parsePermaResetArgs(args.slice(ONE));
+  }
+
+  let directory: string | undefined;
+
+  for (let index = ZERO; index < args.length; index += ONE) {
+    const token = args[index];
+    if (token === undefined) {
+      continue;
+    }
+
+    if (token === FLAG_HELP_LONG || token === FLAG_HELP_SHORT) {
+      return { kind: "perma_help" };
+    }
+
+    if (token.startsWith(FLAG_PREFIX)) {
+      throw new CliUsageError(`Unknown option for perma: ${token}`);
+    }
+
+    if (directory !== undefined) {
+      throw new CliUsageError(`Unexpected argument for perma: ${token}`);
+    }
+
+    directory = token;
+  }
+
+  return {
+    kind: "perma",
+    ...(directory !== undefined ? { directory } : {}),
+  };
+}
+
 export function parseCliArgs(argv: readonly string[]): ParsedCliCommand {
   if (argv.length === ZERO) {
-    return { kind: "latch" };
+    return { kind: "menu" };
   }
 
   const first = argv[ZERO];
   if (first === undefined) {
-    return { kind: "latch" };
+    return { kind: "menu" };
   }
 
   if (
@@ -187,8 +295,16 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliCommand {
     return parseInitArgs(argv.slice(ONE));
   }
 
+  if (first === COMMAND_PERMA) {
+    return parsePermaArgs(argv.slice(ONE));
+  }
+
   if (first === COMMAND_SETUP) {
     return parseSetupArgs(argv.slice(ONE));
+  }
+
+  if (first === COMMAND_TEMP) {
+    return parseTempArgs(argv.slice(ONE));
   }
 
   if (first === COMMAND_URL) {
@@ -196,16 +312,12 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliCommand {
   }
 
   if (first.startsWith(FLAG_PREFIX)) {
-    throw new CliUsageError(`Unknown option: ${first}`);
+    throw new CliUsageError(
+      `Unknown option: ${first}. Run "dirpeek --help" for usage.`,
+    );
   }
 
-  if (argv.length > ONE) {
-    const extra = argv[ONE] ?? "";
-    throw new CliUsageError(`Unexpected argument: ${extra}`);
-  }
-
-  return {
-    kind: "latch",
-    directory: first,
-  };
+  throw new CliUsageError(
+    `Unknown command "${first}". To share a folder, run "dirpeek temp [directory]" (one-time link) or "dirpeek perma [directory]" (permanent Cloudflare relay).`,
+  );
 }

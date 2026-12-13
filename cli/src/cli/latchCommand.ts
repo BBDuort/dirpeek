@@ -26,6 +26,8 @@ import {
 import type {
   CliIo,
   LatchCommandOptions,
+  RelayClientFactory,
+  ResolvedDirpeekConfig,
   SignalRegistrar,
 } from "./types.js";
 
@@ -37,6 +39,8 @@ export interface RunLatchCommandParams {
   readonly homeDir: string;
   readonly io: CliIo;
   readonly registerSignalHandlers: SignalRegistrar;
+  readonly config?: ResolvedDirpeekConfig;
+  readonly createRelayClient?: RelayClientFactory;
 }
 
 function writeLine(stream: NodeJS.WritableStream, line: string): void {
@@ -60,11 +64,13 @@ async function createDispatcherForTarget(
 export async function runLatchCommand(
   params: RunLatchCommandParams,
 ): Promise<number> {
-  const config = await resolveEffectiveConfig({
-    env: params.env,
-    platform: params.platform,
-    homeDir: params.homeDir,
-  });
+  const config =
+    params.config ??
+    (await resolveEffectiveConfig({
+      env: params.env,
+      platform: params.platform,
+      homeDir: params.homeDir,
+    }));
 
   const targetDirectory =
     params.command.directory !== undefined
@@ -72,6 +78,7 @@ export async function runLatchCommand(
       : params.cwd;
 
   const dispatcher = await createDispatcherForTarget(targetDirectory);
+  const buildRelayClient = params.createRelayClient ?? createRelayClient;
 
   return await new Promise<number>((resolve) => {
     let finished = false;
@@ -87,7 +94,7 @@ export async function runLatchCommand(
       resolve(exitCode);
     };
 
-    const client = createRelayClient({
+    const client = buildRelayClient({
       relayUrl: config.relayUrl,
       secret: config.secret,
       dispatcher,

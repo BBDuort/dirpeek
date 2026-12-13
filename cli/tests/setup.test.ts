@@ -15,6 +15,10 @@ import {
   getClipboardCandidates,
   type ClipboardCommandCandidate,
 } from "../src/cli/clipboard.js";
+import {
+  runCloudflareSetup,
+  type RunCloudflareSetupParams,
+} from "../src/cli/cloudflareSetup.js";
 import { loadStoredConfig, saveStoredConfig } from "../src/cli/config.js";
 import {
   CLI_EXIT_ERROR,
@@ -130,6 +134,22 @@ function createJsonResponse(status: number, body: unknown): Response {
 }
 
 const instantSleep = async (): Promise<void> => undefined;
+
+async function invokeCloudflareSetup(
+  params: Omit<RunCloudflareSetupParams, "platform" | "homeDir">,
+): Promise<number> {
+  try {
+    return await runCloudflareSetup({
+      ...params,
+      platform: process.platform,
+      homeDir: os.homedir(),
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    params.io.stderr.write(`Error: ${message}${NEWLINE_CHAR}`);
+    return CLI_EXIT_ERROR;
+  }
+}
 
 afterEach(async () => {
   while (tempDirs.length > ZERO) {
@@ -349,8 +369,8 @@ describe("cross-platform clipboard helper", () => {
   });
 });
 
-describe("dirpeek setup command", () => {
-  it("completes setup when already logged in without leaking the secret", async () => {
+describe("preserved Cloudflare Wrangler setup module", () => {
+  it("completes Cloudflare relay setup when already logged in without leaking the secret", async () => {
     const tempDir = await makeTempDir();
     const relayDir = await makeFakeRelayDir();
     const configPath = path.join(tempDir, CONFIG_FILE_NAME);
@@ -382,8 +402,7 @@ describe("dirpeek setup command", () => {
     };
 
     const captured = createCapturedIo(true);
-    const exitCode = await runCli([COMMAND_SETUP], {
-      cwd: tempDir,
+    const exitCode = await invokeCloudflareSetup({
       env: {
         [ENV_VAR_CONFIG]: configPath,
         [ENV_VAR_RELAY_DIR]: relayDir,
@@ -472,7 +491,7 @@ describe("dirpeek setup command", () => {
     };
 
     const captured = createCapturedIo(true);
-    const exitCode = await runCli([COMMAND_SETUP], {
+    const exitCode = await invokeCloudflareSetup({
       env: {
         [ENV_VAR_CONFIG]: configPath,
         [ENV_VAR_RELAY_DIR]: relayDir,
@@ -504,7 +523,7 @@ describe("dirpeek setup command", () => {
     let wranglerCalled = false;
 
     const captured = createCapturedIo(false);
-    const exitCode = await runCli([COMMAND_SETUP], {
+    const exitCode = await invokeCloudflareSetup({
       env: {
         [ENV_VAR_CONFIG]: path.join(tempDir, CONFIG_FILE_NAME),
         [ENV_VAR_RELAY_DIR]: relayDir,
@@ -531,7 +550,7 @@ describe("dirpeek setup command", () => {
     };
 
     const loginFailIo = createCapturedIo(true);
-    const loginFailCode = await runCli([COMMAND_SETUP], {
+    const loginFailCode = await invokeCloudflareSetup({
       env: baseEnv,
       io: loginFailIo.io,
       runWrangler: async (options) => {
@@ -546,7 +565,7 @@ describe("dirpeek setup command", () => {
     expect(loginFailIo.getStderr()).toContain("login failed");
 
     const deployFailIo = createCapturedIo(true);
-    const deployFailCode = await runCli([COMMAND_SETUP], {
+    const deployFailCode = await invokeCloudflareSetup({
       env: baseEnv,
       io: deployFailIo.io,
       runWrangler: async (options) => {
@@ -561,7 +580,7 @@ describe("dirpeek setup command", () => {
     expect(deployFailIo.getStderr()).toContain("Failed to deploy");
 
     const noUrlIo = createCapturedIo(true);
-    const noUrlCode = await runCli([COMMAND_SETUP], {
+    const noUrlCode = await invokeCloudflareSetup({
       env: baseEnv,
       io: noUrlIo.io,
       runWrangler: async (options) => {
@@ -576,7 +595,7 @@ describe("dirpeek setup command", () => {
     expect(noUrlIo.getStderr()).toContain("workers.dev");
 
     const secretFailIo = createCapturedIo(true);
-    const secretFailCode = await runCli([COMMAND_SETUP], {
+    const secretFailCode = await invokeCloudflareSetup({
       env: baseEnv,
       io: secretFailIo.io,
       runWrangler: async (options) => {
@@ -600,7 +619,7 @@ describe("dirpeek setup command", () => {
     expect(secretFailIo.getStderr()).not.toContain(SAMPLE_SECRET);
 
     const secretThrowIo = createCapturedIo(true);
-    const secretThrowCode = await runCli([COMMAND_SETUP], {
+    const secretThrowCode = await invokeCloudflareSetup({
       env: baseEnv,
       io: secretThrowIo.io,
       runWrangler: async (options) => {
@@ -620,7 +639,7 @@ describe("dirpeek setup command", () => {
     expect(secretThrowIo.getStderr()).not.toContain(SAMPLE_SECRET);
 
     const healthFailIo = createCapturedIo(true);
-    const healthFailCode = await runCli([COMMAND_SETUP], {
+    const healthFailCode = await invokeCloudflareSetup({
       env: baseEnv,
       io: healthFailIo.io,
       runWrangler: async (options) => {
@@ -655,6 +674,84 @@ describe("dirpeek setup command", () => {
       }),
     ).rejects.toBeInstanceOf(CliConfigError);
     expect(calls).toBe(FOUR);
+  });
+});
+
+describe("lightweight zero-account dirpeek setup command", () => {
+  it("prepares config dir, reuses existing cloudflared without touching Wrangler, and prints quickstart", async () => {
+    const tempDir = await makeTempDir();
+    const configDir = path.join(tempDir, "nested-config");
+    const configPath = path.join(configDir, CONFIG_FILE_NAME);
+    const fakeBinary = path.join(configDir, "bin", "cloudflared");
+    let wranglerCalled = false;
+
+    const captured = createCapturedIo(false);
+    const exitCode = await runCli([COMMAND_SETUP], {
+      cwd: tempDir,
+      env: { [ENV_VAR_CONFIG]: configPath },
+      io: captured.io,
+      runWrangler: async () => {
+        wranglerCalled = true;
+        return { exitCode: CLI_EXIT_OK, stdout: "", stderr: "" };
+      },
+      ensureCloudflared: async () => ({
+        binaryPath: fakeBinary,
+        source: "managed",
+      }),
+    });
+
+    expect(exitCode).toBe(CLI_EXIT_OK);
+    expect(wranglerCalled).toBe(false);
+    const dirStat = await fs.stat(configDir);
+    expect(dirStat.isDirectory()).toBe(true);
+
+    const stdout = captured.getStdout();
+    expect(stdout).toContain("no cloud account needed");
+    expect(stdout).toContain("dirpeek temp");
+    expect(stdout).toContain("dirpeek perma");
+    expect(stdout).toContain("Ctrl+C");
+    expect(stdout).toContain(fakeBinary);
+  });
+
+  it("reports auto-download progress and handles cloudflared installation errors cleanly", async () => {
+    const tempDir = await makeTempDir();
+    const configDir = path.join(tempDir, "download-config");
+    const configPath = path.join(configDir, CONFIG_FILE_NAME);
+    const downloadedPath = path.join(configDir, "bin", "cloudflared");
+    let wranglerCalled = false;
+
+    const downloadIo = createCapturedIo(false);
+    const downloadCode = await runCli([COMMAND_SETUP], {
+      env: { [ENV_VAR_CONFIG]: configPath },
+      io: downloadIo.io,
+      runWrangler: async () => {
+        wranglerCalled = true;
+        return { exitCode: CLI_EXIT_OK, stdout: "", stderr: "" };
+      },
+      ensureCloudflared: async (options) => {
+        options?.onStatus?.(`Downloading cloudflared into ${downloadedPath}...`);
+        return {
+          binaryPath: downloadedPath,
+          source: "downloaded",
+        };
+      },
+    });
+
+    expect(downloadCode).toBe(CLI_EXIT_OK);
+    expect(wranglerCalled).toBe(false);
+    expect(downloadIo.getStdout()).toContain("Downloading cloudflared");
+    expect(downloadIo.getStdout()).toContain(`Installed into ${downloadedPath}`);
+
+    const failIo = createCapturedIo(false);
+    const failCode = await runCli([COMMAND_SETUP], {
+      env: { [ENV_VAR_CONFIG]: configPath },
+      io: failIo.io,
+      ensureCloudflared: async () => {
+        throw new CliConfigError("Download failed offline");
+      },
+    });
+    expect(failCode).toBe(CLI_EXIT_ERROR);
+    expect(failIo.getStderr()).toContain("Download failed offline");
   });
 });
 

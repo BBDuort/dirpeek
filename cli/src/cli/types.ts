@@ -1,3 +1,12 @@
+import type {
+  RelayClient,
+  RelayClientOptions,
+} from "../relay/types.js";
+import type {
+  EnsureCloudflaredFunction,
+  QuickTunnelRunner,
+} from "../temp/cloudflaredTypes.js";
+
 export interface DirpeekConfig {
   readonly relayUrl: string;
   readonly secret: string;
@@ -18,6 +27,22 @@ export interface SetupCommandOptions {
   readonly kind: "setup";
 }
 
+export interface TempCommandOptions {
+  readonly kind: "temp";
+  readonly directory?: string;
+  readonly reveal: boolean;
+}
+
+export interface PermaCommandOptions {
+  readonly kind: "perma";
+  readonly directory?: string;
+}
+
+export interface PermaResetCommandOptions {
+  readonly kind: "perma_reset";
+  readonly yes: boolean;
+}
+
 export type UrlCommandMode = "masked" | "copy" | "reveal";
 
 export interface UrlCommandOptions {
@@ -31,15 +56,21 @@ export interface LatchCommandOptions {
 }
 
 export type ParsedCliCommand =
+  | { readonly kind: "menu" }
   | { readonly kind: "help" }
   | { readonly kind: "init_help" }
   | { readonly kind: "setup_help" }
+  | { readonly kind: "temp_help" }
+  | { readonly kind: "perma_help" }
+  | { readonly kind: "perma_reset_help" }
   | { readonly kind: "url_help" }
   | { readonly kind: "version" }
   | InitCommandOptions
   | SetupCommandOptions
-  | UrlCommandOptions
-  | LatchCommandOptions;
+  | TempCommandOptions
+  | PermaCommandOptions
+  | PermaResetCommandOptions
+  | UrlCommandOptions;
 
 export interface CliIo {
   readonly stdin: NodeJS.ReadableStream;
@@ -88,6 +119,8 @@ export type ClipboardCopier = (
 
 export type FetchFunction = typeof fetch;
 export type SleepFunction = (ms: number) => Promise<void>;
+export type RelayClientFactory = (options: RelayClientOptions) => RelayClient;
+export type ConfirmResetFunction = () => Promise<boolean>;
 
 export type SignalUnsubscribe = () => void;
 
@@ -99,10 +132,15 @@ export interface CliRunDependencies {
   readonly cwd?: string;
   readonly env?: NodeJS.ProcessEnv;
   readonly platform?: NodeJS.Platform;
+  readonly arch?: NodeJS.Architecture;
   readonly homeDir?: string;
   readonly io?: CliIo;
   readonly registerSignalHandlers?: SignalRegistrar;
   readonly runWrangler?: WranglerRunner;
+  readonly createRelayClient?: RelayClientFactory;
+  readonly confirmReset?: ConfirmResetFunction;
+  readonly ensureCloudflared?: EnsureCloudflaredFunction;
+  readonly startQuickTunnel?: QuickTunnelRunner;
   readonly fetchImpl?: FetchFunction;
   readonly copyToClipboard?: ClipboardCopier;
   readonly generateSecret?: () => string;
