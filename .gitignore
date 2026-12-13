@@ -1,0 +1,33 @@
+# Secrets and local configuration
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+credentials.json
+.dirpeek*
+
+# Node, TypeScript, and Cloudflare Wrangler
+node_modules/
+dist/
+build/
+.wrangler/
+.dev.vars
+*.tsbuildinfo
+coverage/
+
+# Rust and Python
+target/
+__pycache__/
+.venv/
+*.pyc
+.pytest_cache/
+
+# Operating systems and editors
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.log
