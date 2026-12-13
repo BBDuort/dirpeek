@@ -1,9 +1,11 @@
-import type { IncomingMessage } from "node:http";
+import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import { WebSocketServer, type RawData, type WebSocket } from "ws";
 import {
   AUTH_BEARER_PREFIX,
+  HTTP_STATUS_SERVICE_UNAVAILABLE,
+  HTTP_STATUS_UNAUTHORIZED,
   INTERNAL_ERROR,
   INVALID_REQUEST,
   JSON_RPC_VERSION,
@@ -47,12 +49,18 @@ import { computeReconnectDelayMs } from "../src/relay/backoff.js";
 import { createRelayClient } from "../src/relay/client.js";
 import type {
   RelayAuditEvent,
+  RelayAuthFailedInfo,
   RelayClient,
   RelayClientState,
   RelayCloseInfo,
   RelayReconnectInfo,
 } from "../src/relay/types.js";
-import { buildRelayAuthHeaders, buildRelayWebSocketUrl } from "../src/relay/url.js";
+import {
+  buildRelayAuthHeaders,
+  buildRelayHttpBaseUrl,
+  buildRelayMcpEndpointShape,
+  buildRelayWebSocketUrl,
+} from "../src/relay/url.js";
 import {
   createTempWorkspace,
   writeWorkspaceFile,
@@ -122,6 +130,7 @@ interface LocalRelayServer {
 const activeWorkspaces: TempWorkspace[] = [];
 const activeClients: RelayClient[] = [];
 const activeServers: LocalRelayServer[] = [];
+const activeHttpServers: http.Server[] = [];
 
 function rawDataToString(data: RawData): string {
   if (typeof data === "string") {
@@ -306,6 +315,14 @@ afterEach(async () => {
       await server.close();
     }
   }
+  while (activeHttpServers.length > ZERO) {
+    const httpServer = activeHttpServers.pop();
+    if (httpServer !== undefined) {
+      await new Promise<void>((resolve) => {
+        httpServer.close(() => resolve());
+      });
+    }
+  }
   while (activeWorkspaces.length > ZERO) {
     const ws = activeWorkspaces.pop();
     if (ws !== undefined) {
@@ -342,6 +359,16 @@ describe("relay client helpers", () => {
       Authorization: `${AUTH_BEARER_PREFIX}${TEST_SECRET}`,
     });
     expect(() => buildRelayAuthHeaders("   ")).toThrow();
+
+    expect(buildRelayHttpBaseUrl("wss://relay.example.com/ws")).toBe(
+      "https://relay.example.com",
+    );
+    expect(buildRelayHttpBaseUrl("http://127.0.0.1:8787///")).toBe(
+      "http://127.0.0.1:8787",
+    );
+    expect(buildRelayMcpEndpointShape("https://relay.example.com/")).toBe(
+      "https://relay.example.com/mcp/<DIRPEEK_SECRET>",
+    );
   });
 
   it("computes bounded exponential backoff with jitter", () => {
@@ -810,5 +837,117 @@ describe("outbound WebSocket relay client", () => {
     });
     const inboundCapError = JSON.parse(inboundCapRaw) as RelayErrorEnvelope;
     expect(inboundCapError.code).toBe(INVALID_REQUEST);
+  });
+
+  it("fails fast without reconnecting when the relay rejects /ws with HTTP 401", async () => {
+    let requestCount = ZERO;
+    const httpServer = http.createServer(
+      (_request: IncomingMessage, response: ServerResponse) => {
+        requestCount += ONE;
+        response.statusCode = HTTP_STATUS_UNAUTHORIZED;
+        response.end();
+      },
+    );
+    activeHttpServers.push(httpServer);
+
+    await new Promise<void>((resolve, reject) => {
+      httpServer.once("listening", () => resolve());
+      httpServer.once("error", reject);
+      httpServer.listen(EPHEMERAL_PORT, LOCALHOST_HOST);
+    });
+
+    const address = httpServer.address() as AddressInfo;
+    const dispatcher = await createTestDispatcher();
+    const authFailures: RelayAuthFailedInfo[] = [];
+    const reconnectInfos: RelayReconnectInfo[] = [];
+    const states: RelayClientState[] = [];
+    const errors: Error[] = [];
+
+    const client = createRelayClient({
+      relayUrl: `http://${LOCALHOST_HOST}:${address.port}`,
+      secret: TEST_SECRET,
+      dispatcher,
+      heartbeatIntervalMs: SLOW_HEARTBEAT_MS,
+      backoff: {
+        initialDelayMs: FAST_RECONNECT_INITIAL_MS,
+        maxDelayMs: FAST_RECONNECT_MAX_MS,
+        jitterRatio: ZERO_JITTER,
+      },
+      onStateChange: (state) => states.push(state),
+      onAuthFailed: (info) => authFailures.push(info),
+      onReconnectScheduled: (info) => reconnectInfos.push(info),
+      onError: (error) => errors.push(error),
+    });
+    activeClients.push(client);
+    client.start();
+
+    await waitForCondition(() => client.getState() === "auth_failed");
+    await delay(NO_ACTIVITY_WAIT_MS);
+
+    expect(requestCount).toBe(ONE);
+    expect(reconnectInfos.length).toBe(ZERO);
+    expect(errors.length).toBe(ZERO);
+    expect(authFailures.length).toBe(ONE);
+    expect(authFailures[ZERO]?.statusCode).toBe(HTTP_STATUS_UNAUTHORIZED);
+    expect(authFailures[ZERO]?.message).not.toContain(TEST_SECRET);
+    expect(states[states.length - ONE]).toBe("auth_failed");
+  });
+
+  it("retries with backoff when the relay returns a transient non-401 HTTP status", async () => {
+    let upgradeAttempt = ZERO;
+    const wss = new WebSocketServer({ noServer: true });
+    const httpServer = http.createServer();
+    activeHttpServers.push(httpServer);
+
+    httpServer.on("upgrade", (request, socket, head) => {
+      upgradeAttempt += ONE;
+      if (upgradeAttempt === ONE) {
+        socket.write(
+          `HTTP/1.1 ${HTTP_STATUS_SERVICE_UNAVAILABLE} Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`,
+        );
+        socket.destroy();
+        return;
+      }
+      wss.handleUpgrade(request, socket, head, (ws) => {
+        wss.emit("connection", ws, request);
+      });
+    });
+
+    await new Promise<void>((resolve, reject) => {
+      httpServer.once("listening", () => resolve());
+      httpServer.once("error", reject);
+      httpServer.listen(EPHEMERAL_PORT, LOCALHOST_HOST);
+    });
+
+    const address = httpServer.address() as AddressInfo;
+    const dispatcher = await createTestDispatcher();
+    const authFailures: RelayAuthFailedInfo[] = [];
+    const reconnectInfos: RelayReconnectInfo[] = [];
+
+    const client = createRelayClient({
+      relayUrl: `http://${LOCALHOST_HOST}:${address.port}`,
+      secret: TEST_SECRET,
+      dispatcher,
+      heartbeatIntervalMs: SLOW_HEARTBEAT_MS,
+      backoff: {
+        initialDelayMs: FAST_RECONNECT_INITIAL_MS,
+        maxDelayMs: FAST_RECONNECT_MAX_MS,
+        jitterRatio: ZERO_JITTER,
+      },
+      onAuthFailed: (info) => authFailures.push(info),
+      onReconnectScheduled: (info) => reconnectInfos.push(info),
+    });
+    activeClients.push(client);
+    client.start();
+
+    await waitForCondition(() => client.getState() === "connected");
+    expect(upgradeAttempt).toBe(SECOND_CONNECTION_COUNT);
+    expect(authFailures.length).toBe(ZERO);
+    expect(reconnectInfos.length).toBe(ONE);
+
+    await client.stop();
+    await new Promise<void>((resolve) => {
+      wss.close(() => resolve());
+    });
   });
 });

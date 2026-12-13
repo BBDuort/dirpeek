@@ -1,4 +1,6 @@
+import type { ClientRequest, IncomingMessage } from "node:http";
 import {
+  HTTP_STATUS_UNAUTHORIZED,
   INTERNAL_ERROR,
   INVALID_REQUEST,
   MAX_RELAY_PAYLOAD_BYTES,
@@ -25,10 +27,12 @@ import { ONE, UTF8_ENCODING, ZERO } from "../constants.js";
 import { classifyResponseAuditStatus, createAuditEvent } from "./audit.js";
 import { computeReconnectDelayMs } from "./backoff.js";
 import {
+  ERROR_MESSAGE_AUTH_FAILED,
   ERROR_MESSAGE_FRAME_TOO_LARGE,
   ERROR_MESSAGE_INVALID_FRAME,
   ERROR_MESSAGE_LOCAL_DISPATCH_FAILED,
   ERROR_MESSAGE_RESPONSE_TOO_LARGE,
+  ERROR_MESSAGE_UNEXPECTED_RESPONSE_PREFIX,
   RELAY_CLOSE_TIMEOUT_MS,
   RELAY_WS_MAX_BUFFER_MULTIPLIER,
 } from "./constants.js";
@@ -49,6 +53,22 @@ function toError(value: unknown): Error {
     return value;
   }
   return new Error(String(value));
+}
+
+function isTerminalState(current: RelayClientState): boolean {
+  return (
+    current === "stopped" ||
+    current === "replaced" ||
+    current === "auth_failed"
+  );
+}
+
+function terminateSocketSafely(socket: WebSocket): void {
+  try {
+    socket.terminate();
+  } catch {
+    return;
+  }
 }
 
 export function createRelayClient(options: RelayClientOptions): RelayClient {
@@ -243,7 +263,7 @@ export function createRelayClient(options: RelayClientOptions): RelayClient {
   }
 
   function handleMessage(socket: WebSocket, rawData: RawData): void {
-    if (activeSocket !== socket || state === "stopped" || state === "replaced") {
+    if (activeSocket !== socket || isTerminalState(state)) {
       return;
     }
 
@@ -305,7 +325,7 @@ export function createRelayClient(options: RelayClientOptions): RelayClient {
   }
 
   function scheduleReconnect(): void {
-    if (state === "stopped" || state === "replaced") {
+    if (isTerminalState(state)) {
       return;
     }
     clearReconnectTimer();
@@ -336,7 +356,7 @@ export function createRelayClient(options: RelayClientOptions): RelayClient {
     activeSocket = socket;
 
     socket.on("open", () => {
-      if (activeSocket !== socket || state === "stopped" || state === "replaced") {
+      if (activeSocket !== socket || isTerminalState(state)) {
         socket.close(WS_CLOSE_NORMAL, WS_CLOSE_REASON_SHUTDOWN);
         return;
       }
@@ -346,12 +366,46 @@ export function createRelayClient(options: RelayClientOptions): RelayClient {
       options.onConnected?.();
     });
 
+    socket.on(
+      "unexpected-response",
+      (request: ClientRequest, response: IncomingMessage) => {
+        response.resume();
+        request.destroy();
+
+        if (activeSocket !== socket || isTerminalState(state)) {
+          terminateSocketSafely(socket);
+          return;
+        }
+
+        activeSocket = null;
+        clearHeartbeatTimer();
+        const statusCode = response.statusCode ?? ZERO;
+
+        if (statusCode === HTTP_STATUS_UNAUTHORIZED) {
+          clearReconnectTimer();
+          setState("auth_failed");
+          terminateSocketSafely(socket);
+          options.onAuthFailed?.({
+            statusCode,
+            message: ERROR_MESSAGE_AUTH_FAILED,
+          });
+          return;
+        }
+
+        terminateSocketSafely(socket);
+        options.onError?.(
+          new Error(`${ERROR_MESSAGE_UNEXPECTED_RESPONSE_PREFIX}${statusCode}`),
+        );
+        scheduleReconnect();
+      },
+    );
+
     socket.on("message", (data: RawData) => {
       handleMessage(socket, data);
     });
 
     socket.on("error", (error: Error) => {
-      if (state === "stopped") {
+      if (activeSocket !== socket || state === "stopped" || state === "auth_failed") {
         return;
       }
       options.onError?.(error);
@@ -365,7 +419,7 @@ export function createRelayClient(options: RelayClientOptions): RelayClient {
       clearHeartbeatTimer();
 
       const reason = reasonBuffer.toString(UTF8_ENCODING);
-      if (state === "stopped") {
+      if (state === "stopped" || state === "auth_failed") {
         return;
       }
 

@@ -1,0 +1,241 @@
+import crypto from "node:crypto";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { RELAY_SECRET_ENV_VAR } from "@dirpeek/shared";
+import { NEWLINE_CHAR, UTF8_ENCODING, ZERO } from "../constants.js";
+import {
+  buildRelayAuthHeaders,
+  buildRelayHttpBaseUrl,
+  buildRelayWebSocketUrl,
+} from "../relay/url.js";
+import {
+  CLI_CONFIG_JSON_INDENT,
+  CLI_SECRET_RANDOM_BYTES,
+  CLI_TEMP_FILE_RANDOM_BYTES,
+  CONFIG_DARWIN_APP_SUPPORT_DIR,
+  CONFIG_DARWIN_LIBRARY_DIR,
+  CONFIG_DIR_MODE,
+  CONFIG_DIR_NAME,
+  CONFIG_FILE_MODE,
+  CONFIG_FILE_NAME,
+  CONFIG_POSIX_DEFAULT_DIR,
+  CONFIG_WIN32_APPDATA_DIR,
+  CONFIG_WIN32_ROAMING_DIR,
+  ENV_VAR_APPDATA,
+  ENV_VAR_CONFIG,
+  ENV_VAR_RELAY_URL,
+  ENV_VAR_XDG_CONFIG_HOME,
+  ERROR_MESSAGE_INVALID_CONFIG_JSON,
+  ERROR_MESSAGE_INVALID_CONFIG_SCHEMA,
+  ERROR_MESSAGE_MISSING_CONFIG,
+  ERROR_MESSAGE_MISSING_RELAY_URL,
+  ERROR_MESSAGE_MISSING_SECRET,
+  FILE_NOT_FOUND_CODE,
+  HEX_ENCODING,
+  PLATFORM_DARWIN,
+  PLATFORM_WIN32,
+  TEMP_FILE_SUFFIX,
+} from "./constants.js";
+import { CliConfigError } from "./errors.js";
+import type { DirpeekConfig, ResolvedDirpeekConfig } from "./types.js";
+
+export interface ConfigPathOptions {
+  readonly env?: NodeJS.ProcessEnv;
+  readonly platform?: NodeJS.Platform;
+  readonly homeDir?: string;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function getTrimmedEnvValue(
+  env: NodeJS.ProcessEnv,
+  key: string,
+): string | undefined {
+  const raw = env[key];
+  if (typeof raw !== "string") {
+    return undefined;
+  }
+  const trimmed = raw.trim();
+  return trimmed.length > ZERO ? trimmed : undefined;
+}
+
+export function generateRelaySecret(): string {
+  return crypto.randomBytes(CLI_SECRET_RANDOM_BYTES).toString(HEX_ENCODING);
+}
+
+export function resolveConfigFilePath(options: ConfigPathOptions = {}): string {
+  const env = options.env ?? process.env;
+  const platform = options.platform ?? process.platform;
+  const homeDir = options.homeDir ?? os.homedir();
+
+  const overridePath = getTrimmedEnvValue(env, ENV_VAR_CONFIG);
+  if (overridePath !== undefined) {
+    return path.resolve(overridePath);
+  }
+
+  if (platform === PLATFORM_WIN32) {
+    const appData = getTrimmedEnvValue(env, ENV_VAR_APPDATA);
+    const baseDir =
+      appData ??
+      path.join(homeDir, CONFIG_WIN32_APPDATA_DIR, CONFIG_WIN32_ROAMING_DIR);
+    return path.join(baseDir, CONFIG_DIR_NAME, CONFIG_FILE_NAME);
+  }
+
+  const xdgConfigHome = getTrimmedEnvValue(env, ENV_VAR_XDG_CONFIG_HOME);
+  if (xdgConfigHome !== undefined) {
+    return path.join(xdgConfigHome, CONFIG_DIR_NAME, CONFIG_FILE_NAME);
+  }
+
+  if (platform === PLATFORM_DARWIN) {
+    return path.join(
+      homeDir,
+      CONFIG_DARWIN_LIBRARY_DIR,
+      CONFIG_DARWIN_APP_SUPPORT_DIR,
+      CONFIG_DIR_NAME,
+      CONFIG_FILE_NAME,
+    );
+  }
+
+  return path.join(
+    homeDir,
+    CONFIG_POSIX_DEFAULT_DIR,
+    CONFIG_DIR_NAME,
+    CONFIG_FILE_NAME,
+  );
+}
+
+export function validateConfigValues(
+  relayUrl: string,
+  secret: string,
+): DirpeekConfig {
+  const trimmedUrl = relayUrl.trim();
+  const trimmedSecret = secret.trim();
+
+  try {
+    buildRelayWebSocketUrl(trimmedUrl);
+  } catch (error) {
+    const message =
+      error instanceof Error ? error.message : ERROR_MESSAGE_MISSING_RELAY_URL;
+    throw new CliConfigError(message);
+  }
+
+  try {
+    buildRelayAuthHeaders(trimmedSecret);
+  } catch (error) {
+    const message =
+      error instanceof Error ? error.message : ERROR_MESSAGE_MISSING_SECRET;
+    throw new CliConfigError(message);
+  }
+
+  return {
+    relayUrl: buildRelayHttpBaseUrl(trimmedUrl),
+    secret: trimmedSecret,
+  };
+}
+
+export async function loadStoredConfig(
+  configPath: string,
+): Promise<DirpeekConfig | null> {
+  let rawText: string;
+  try {
+    rawText = await fs.readFile(configPath, UTF8_ENCODING);
+  } catch (error) {
+    const nodeError = error as NodeJS.ErrnoException;
+    if (nodeError.code === FILE_NOT_FOUND_CODE) {
+      return null;
+    }
+    throw error;
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    throw new CliConfigError(ERROR_MESSAGE_INVALID_CONFIG_JSON);
+  }
+
+  if (!isPlainRecord(parsed)) {
+    throw new CliConfigError(ERROR_MESSAGE_INVALID_CONFIG_SCHEMA);
+  }
+
+  const relayUrl = parsed["relayUrl"];
+  const secret = parsed["secret"];
+  if (typeof relayUrl !== "string" || typeof secret !== "string") {
+    throw new CliConfigError(ERROR_MESSAGE_INVALID_CONFIG_SCHEMA);
+  }
+
+  return validateConfigValues(relayUrl, secret);
+}
+
+export async function saveStoredConfig(
+  configPath: string,
+  config: DirpeekConfig,
+  platform: NodeJS.Platform = process.platform,
+): Promise<DirpeekConfig> {
+  const validated = validateConfigValues(config.relayUrl, config.secret);
+  const parentDir = path.dirname(configPath);
+  await fs.mkdir(parentDir, { recursive: true, mode: CONFIG_DIR_MODE });
+
+  const suffix = crypto
+    .randomBytes(CLI_TEMP_FILE_RANDOM_BYTES)
+    .toString(HEX_ENCODING);
+  const tempPath = `${configPath}.${process.pid}.${suffix}${TEMP_FILE_SUFFIX}`;
+  const serialized = `${JSON.stringify(validated, null, CLI_CONFIG_JSON_INDENT)}${NEWLINE_CHAR}`;
+
+  try {
+    await fs.writeFile(tempPath, serialized, {
+      encoding: UTF8_ENCODING,
+      mode: CONFIG_FILE_MODE,
+    });
+    if (platform !== PLATFORM_WIN32) {
+      await fs.chmod(tempPath, CONFIG_FILE_MODE);
+    }
+    await fs.rename(tempPath, configPath);
+  } catch (error) {
+    await fs.rm(tempPath, { force: true }).catch(() => undefined);
+    throw error;
+  }
+
+  return validated;
+}
+
+export async function resolveEffectiveConfig(
+  options: ConfigPathOptions = {},
+): Promise<ResolvedDirpeekConfig> {
+  const env = options.env ?? process.env;
+  const configPath = resolveConfigFilePath(options);
+  const envRelayUrl = getTrimmedEnvValue(env, ENV_VAR_RELAY_URL);
+  const envSecret = getTrimmedEnvValue(env, RELAY_SECRET_ENV_VAR);
+
+  if (envRelayUrl !== undefined && envSecret !== undefined) {
+    const validated = validateConfigValues(envRelayUrl, envSecret);
+    return {
+      ...validated,
+      configPath,
+    };
+  }
+
+  const stored = await loadStoredConfig(configPath);
+  if (stored === null && envRelayUrl === undefined && envSecret === undefined) {
+    throw new CliConfigError(ERROR_MESSAGE_MISSING_CONFIG);
+  }
+
+  const effectiveRelayUrl = envRelayUrl ?? stored?.relayUrl;
+  const effectiveSecret = envSecret ?? stored?.secret;
+
+  if (effectiveRelayUrl === undefined) {
+    throw new CliConfigError(ERROR_MESSAGE_MISSING_RELAY_URL);
+  }
+  if (effectiveSecret === undefined) {
+    throw new CliConfigError(ERROR_MESSAGE_MISSING_SECRET);
+  }
+
+  const validated = validateConfigValues(effectiveRelayUrl, effectiveSecret);
+  return {
+    ...validated,
+    configPath,
+  };
+}

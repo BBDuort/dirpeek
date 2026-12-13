@@ -1,6 +1,6 @@
 {
   "name": "dirpeek",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -16,6 +16,7 @@
     "typecheck": "npm run typecheck --workspaces",
     "test": "vitest run",
     "test:watch": "vitest",
+    "dirpeek": "node cli/dist/bin.js",
     "relay:dev": "npm run dev --workspace=@dirpeek/relay",
     "relay:dry-run": "npm run dry-run --workspace=@dirpeek/relay",
     "relay:deploy": "npm run deploy --workspace=@dirpeek/relay"

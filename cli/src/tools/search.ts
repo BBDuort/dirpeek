@@ -23,14 +23,7 @@ import { ToolExecutionError } from "../errors.js";
 import { assertTextFile, hasBinaryExtension } from "../security/binaryGuard.js";
 import { type WorkspaceFence } from "../security/workspaceFence.js";
 import { splitTextLines } from "./lineSplitter.js";
-
-function clampInteger(value: number | undefined, fallback: number, min: number, max: number): number {
-  if (value === undefined) {
-    return fallback;
-  }
-  const floored = Math.floor(value);
-  return Math.min(max, Math.max(min, floored));
-}
+import { clampInteger } from "./bounds.js";
 
 function buildLineMatcher(pattern: string, mode: SearchMode): (line: string) => boolean {
   if (mode === "literal") {

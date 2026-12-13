@@ -34,3 +34,7 @@ export const ERROR_MESSAGE_RESPONSE_TOO_LARGE =
   "Relay response exceeds maximum byte size";
 export const ERROR_MESSAGE_LOCAL_DISPATCH_FAILED =
   "Local MCP request execution failed";
+export const ERROR_MESSAGE_AUTH_FAILED =
+  "Relay rejected authentication (HTTP 401): check DIRPEEK_SECRET";
+export const ERROR_MESSAGE_UNEXPECTED_RESPONSE_PREFIX =
+  "Unexpected relay HTTP response: ";

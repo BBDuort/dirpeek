@@ -1,7 +1,9 @@
 import {
   AUTH_BEARER_PREFIX,
   HEADER_AUTHORIZATION,
+  RELAY_MCP_PATH_PREFIX,
   RELAY_ROUTE_WS,
+  RELAY_SECRET_ENV_VAR,
 } from "@dirpeek/shared";
 import { ONE, POSIX_SEPARATOR, ZERO } from "../constants.js";
 import {
@@ -57,6 +59,21 @@ export function buildRelayWebSocketUrl(relayUrl: string): string {
     : `${basePath}${RELAY_ROUTE_WS}`;
 
   return parsed.toString();
+}
+
+export function buildRelayHttpBaseUrl(relayUrl: string): string {
+  const wsUrl = buildRelayWebSocketUrl(relayUrl);
+  const parsed = new URL(wsUrl);
+  parsed.protocol =
+    parsed.protocol === PROTOCOL_WSS ? PROTOCOL_HTTPS : PROTOCOL_HTTP;
+  const basePath = parsed.pathname.endsWith(RELAY_ROUTE_WS)
+    ? parsed.pathname.slice(ZERO, parsed.pathname.length - RELAY_ROUTE_WS.length)
+    : parsed.pathname;
+  return `${parsed.origin}${stripTrailingSlashes(basePath)}`;
+}
+
+export function buildRelayMcpEndpointShape(relayUrl: string): string {
+  return `${buildRelayHttpBaseUrl(relayUrl)}${RELAY_MCP_PATH_PREFIX}<${RELAY_SECRET_ENV_VAR}>`;
 }
 
 export function buildRelayAuthHeaders(

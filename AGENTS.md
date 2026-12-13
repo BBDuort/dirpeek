@@ -4,7 +4,7 @@
 
 `dirpeek` is a lightweight, strictly read-only local-to-web folder bridge. Its built-in Cloudflare Worker and Durable Object WebSocket relay connect a local CLI to web AI clients. The goal is to eliminate Repomix context bloat and multi-turn usage waste through one-turn native MCP access, with a Phase 2 zero-JS HTML browser-agent view.
 
-The repository uses a locked npm workspaces TypeScript/Node.js monorepo stack (Node 20+, ESM, strict TypeScript, Vitest) with `@dirpeek/shared` (`shared/`) and `@dirpeek/cli` (`cli/`). Milestone 1 implements the local read-only engine, hardwired security fence, bounded MCP tools, and JSON-RPC dispatcher; `relay/` (Milestone 2) and the interactive CLI/WebSocket daemon (Milestone 3) are subsequent milestones.
+The repository uses a locked npm workspaces TypeScript/Node.js monorepo stack (Node 20+, ESM, strict TypeScript, Vitest) with `@dirpeek/shared` (`shared/`), `@dirpeek/cli` (`cli/`), and `@dirpeek/relay` (`relay/`). Milestones 1-3 implement the local read-only engine, security fence, bounded MCP tools, JSON-RPC dispatcher, Cloudflare Worker/Hibernating Durable Object relay, and interactive CLI with sticky user configuration and masked terminal audit output. Phase 2 `/view/` remains planned. Shared and CLI packages build to `dist/`; build before checks that resolve their package exports.
 
 ## Read-only invariant: non-negotiable
 
@@ -32,4 +32,4 @@ Never expose file-writing, patching, deleting, or shell-execution tools to remot
 
 ## Verification discipline
 
-Before reporting completion, run all relevant typechecks, linters, and test suites available for the change (`npm run typecheck` and `npm test`), plus source-hygiene verification confirming zero comments in TypeScript source and test files. Never claim a check passed unless it actually ran. Explicitly identify checks that are unavailable or inapplicable.
+Before reporting completion, run `npm run build`, `npm run typecheck` across all three workspaces, `npm test` with zero skipped tests, and `npm run relay:dry-run` for local Wrangler bundling. Run any configured linters and verify zero comments or docstrings in all maintained TypeScript source, test, and configuration files, excluding dependencies and generated output. Distinguish comment tokens from URLs, globs, and regex/string literals. Inspect `git status --short`, `git diff --stat`, and `git diff --check` for stray files and whitespace errors. Keep temporary verification artifacts out of the working tree. A local dry-run does not authorize a remote deployment. Never claim a check passed unless it actually ran. Explicitly identify checks that are unavailable or inapplicable.

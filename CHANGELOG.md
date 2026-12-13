@@ -4,53 +4,42 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 ## [Unreleased]
 
-Release entries are prepared manually only upon explicit user request immediately before a push, then reviewed by the user before pushing.
+## [v0.1.0] - 2026-12-13
 
 ### Added
 
-- npm workspaces TypeScript/Node.js 20+ monorepo with `@dirpeek/shared`, `@dirpeek/cli`, strict ESM configuration, and Vitest.
-- Four bounded read-only MCP tools: `tree`, `search`, `read_lines`, and `git_diff`, with byte, line, depth, entry, hit, and batch limits plus truncation and `read_lines` continuation metadata.
-- Read-only MCP JSON-RPC 2.0 dispatcher for `initialize`, `notifications/initialized`, `ping`, `tools/list`, and `tools/call`, with request validation and compact JSON tool output.
-- Automated security, tool, and MCP coverage across 13 tests.
-- Shared relay constants for routes, authentication, CORS and security headers, payload and timeout limits, WebSocket heartbeats and close codes, envelope discriminants, and the Durable Object singleton.
-- Relay health response, ping, pong, and error envelope types, plus discriminated envelope unions for each transport direction.
-- `RELAY_TIMEOUT` JSON-RPC error code and HTTP status constants for no content, oversized payloads, required upgrades, and gateway timeouts.
-- Four shared relay contract tests covering exported routes and statuses, operational bounds, security headers, and health and envelope shapes.
-- Milestone 2A `@dirpeek/relay` Cloudflare Worker and Hibernating Durable Object, with Wrangler binding and `new_sqlite_classes` migration configuration.
-- Streamable HTTP MCP forwarding over the CLI WebSocket, with request correlation, notification acceptance, workspace-offline responses, and request timeouts.
-- Hibernating CLI socket recovery, automatic ping/pong responses, and session replacement that closes the previous socket and immediately fails its pending requests.
-- Nineteen relay tests covering routing, authentication, MCP forwarding, payload limits, timeouts, hibernation, and session replacement using a Node test shim for `cloudflare:workers`.
-- Wrangler development, dry-run bundling, and deployment scripts in the relay workspace, with root `relay:dev`, `relay:dry-run`, and `relay:deploy` shortcuts.
-- A self-host deployment guide covering Cloudflare authentication, `DIRPEEK_SECRET` setup, deployment, and liveness verification.
-- Shared contract coverage for allowed MCP CORS headers and expanded router assertions for preflight and route-specific CORS behavior.
-- Milestone 3A outbound WebSocket relay client using `ws`, with Bearer authentication, MCP request and notification dispatch, ping/pong keepalives, bounded reconnect backoff with jitter, and clean shutdown.
-- Session replacement handling that stops automatic reconnection after WebSocket close code `4001`.
-- Structured audit hooks reporting request metadata, tool argument summaries, response sizes, durations, and statuses without including file contents or search queries.
-- Eight relay client tests covering URL and secret validation, backoff, authenticated forwarding, audit metadata, heartbeats, replacement, reconnects, shutdown, dispatcher failures, and payload caps.
+- Node.js 20+ npm workspaces monorepo with `@dirpeek/shared`, `@dirpeek/cli`, and `@dirpeek/relay`, strict ESM TypeScript, and Vitest.
+- Four bounded read-only MCP tools: `tree`, `search`, `read_lines`, and `git_diff`, with byte, line, depth, entry, hit, and batch limits, truncation metadata, and line-reading continuation.
+- MCP JSON-RPC 2.0 dispatcher for `initialize`, `notifications/initialized`, `ping`, `tools/list`, and `tools/call`, with request validation and compact JSON tool output.
+- Shared MCP and relay contracts, health and envelope types, route and header constants, resource limits, HTTP statuses, and workspace-offline and relay-timeout error codes.
+- Cloudflare Worker and Hibernating Durable Object relay with Wrangler bindings and a `new_sqlite_classes` migration, authenticated HTTP MCP forwarding, request correlation, notification acceptance, and offline and timeout responses.
+- Outbound CLI WebSocket transport with Bearer authentication, ping/pong keepalives, bounded reconnect backoff with jitter, socket recovery in the relay, and session replacement that fails orphaned requests and stops the previous CLI from reconnecting.
+- Runnable `dirpeek` executable and root npm shortcut, help and version commands, current or explicit folder latching, sticky MCP endpoint presentation, and clean `SIGINT`/`SIGTERM` shutdown.
+- Interactive and non-interactive `dirpeek init`, cross-platform user configuration, random 32-byte hex secrets, atomic config replacement with POSIX file permissions, and configuration/environment overrides.
+- Structured audit hooks and a live terminal feed showing request metadata, tool/path/line summaries, response sizes, durations, and statuses while omitting file contents and search queries.
+- Wrangler development, dry-run, and deployment scripts; self-host setup instructions; architecture, security, and contributor governance documentation.
+- 63 automated tests across shared contracts, local security and tools, MCP dispatch, relay routing and forwarding, WebSocket lifecycle, CLI setup, configuration, and audit output.
 
 ### Changed
 
-- `read_lines` now reports truncation and `nextStartLine` when an omitted `endLine` reaches the default line limit with more content available.
-- Moved relay request and response envelope interfaces into `shared/src/relayTypes.ts`; exported relay constants and types through the shared package entry point.
-- Included shared tests in TypeScript checking and the Vitest test suite.
-- Expanded architecture documentation with the planned Milestone 2 relay protocol and security requirements, including authentication, HTTP responses, hibernation, session replacement, and in-memory forwarding.
-- Registered `relay` as the third npm workspace, added Cloudflare Workers type definitions, and included relay source and tests in workspace typechecking and the Vitest suite.
-- Updated README and architecture documentation to describe the implemented Milestone 2A relay and its module boundaries.
-- Allowed `MCP-Protocol-Version` in MCP CORS preflight requests.
-- Updated README and architecture documentation for Milestone 2B CORS behavior and the Wrangler development and deployment workflow.
-- Added `npm run build` to compile shared and CLI packages to native ESM, type declarations, and source maps in `dist/`; package exports now resolve to compiled output.
-- Updated README setup instructions and architecture module boundaries for Milestone 3A, with the interactive CLI entrypoint and initialization workflow remaining planned for Milestone 3B.
+- Shared and CLI package exports resolve to compiled native ESM and type declarations in `dist/`, produced with source maps by `npm run build`.
+- Root, shared, CLI, and relay package versions and lockfile entries align with `SERVER_VERSION` at `0.1.0`.
+- Consolidated identical integer-bound helpers used by tree and search tools.
+- Updated governance and security documentation for the implemented three-workspace system and full build, typecheck, test, relay dry-run, and source-hygiene workflow. Phase 2 `/view/` remains planned.
 
 ### Fixed
 
-- Included `Access-Control-Allow-Origin: *` on MCP `405` responses while keeping CORS headers absent from `/health`, `/ws`, and unknown-route responses.
-- Corrected the README secret-generation command to explicitly load `require('node:crypto')` before calling `randomBytes`.
-- Invalidated cached root and nested `.gitignore` matchers when files are added, edited, or deleted, with regression coverage preserving secret-denylist precedence.
+- `read_lines` reports truncation and `nextStartLine` when the default line limit leaves more content available.
+- Root and nested `.gitignore` additions, edits, and deletions invalidate cached matchers without bypassing the secret denylist.
+- MCP CORS preflight allows `MCP-Protocol-Version`, and MCP `405` responses include the allowed-origin header while health, WebSocket, and unknown routes omit CORS headers.
+- CLI authentication fails fast without reconnecting after HTTP `401`; transient non-`401` handshake failures remain reconnectable.
+- `dirpeek init --generate-secret` generates the secret when interactive setup must first prompt for the relay URL.
+- Corrected README secret generation to load `node:crypto`, explained how to retrieve generated secrets from config, and restored the repository-root working directory after relay deployment instructions.
 
 ### Security
 
-- Hardwired local security fence combining `pathGuard`, `secretDenylist`, root and nested `.gitignore` filtering, `binaryGuard`, and `workspaceFence` to reject traversal, symlink escapes, secrets, ignored paths, and binary reads.
-- Constrained, shell-free `git_diff` execution with external diff helpers and text conversion disabled, filtering secret, ignored, and binary diff sections before returning output.
-- Relay authentication fails closed without `DIRPEEK_SECRET`, compares SHA-256 token digests without early byte exits, accepts MCP Bearer or path tokens, and rejects query-string credentials; MCP forwarding strips authentication secrets.
-- Relay routing defaults to empty `404` responses, exposes minimal liveness at `/health`, and applies no-store and no-index headers. HTTP bodies and WebSocket frames have byte limits and runtime validation; forwarding uses memory without cloud storage or payload logging.
-- Validated inbound CLI relay envelopes and UTF-8 frames, bounded inbound and outbound payloads, and returned relay errors for malformed frames, oversized responses, and local dispatcher failures.
+- Enforced canonical local path containment, traversal and symlink/junction escape rejection, live root/nested `.gitignore` filtering, a non-overridable secret denylist, and binary rejection before text reads.
+- Constrained shell-free `git_diff` execution with external diff helpers and text conversion disabled, scrubbing secret, ignored, and binary diff sections before returning bounded output.
+- Relay authentication fails closed without `DIRPEEK_SECRET`, compares SHA-256 token digests without early byte exits, accepts MCP Bearer or path tokens, rejects query-string credentials, and strips authentication secrets before MCP forwarding.
+- Bounded and validated HTTP bodies and WebSocket envelopes, empty unknown-route `404` responses, minimal liveness output, and no-store/no-index headers. Relay forwarding uses memory without application cloud storage or payload logging.
+- Masked the configured relay secret in terminal audit entries, disconnect reasons, and errors; sanitized terminal control characters and redacted secrets before single-line normalization.

@@ -7,6 +7,7 @@ export type RelayClientState =
   | "connected"
   | "reconnecting"
   | "replaced"
+  | "auth_failed"
   | "stopped";
 
 export type RelayAuditStatus = "ok" | "error";
@@ -27,6 +28,11 @@ export interface RelayAuditEvent {
 export interface RelayCloseInfo {
   readonly code: number;
   readonly reason: string;
+}
+
+export interface RelayAuthFailedInfo {
+  readonly statusCode: number;
+  readonly message: string;
 }
 
 export interface RelayReconnectInfo {
@@ -54,6 +60,7 @@ export interface RelayClientOptions {
   readonly onConnected?: () => void;
   readonly onDisconnected?: (info: RelayCloseInfo) => void;
   readonly onReplaced?: (info: RelayCloseInfo) => void;
+  readonly onAuthFailed?: (info: RelayAuthFailedInfo) => void;
   readonly onReconnectScheduled?: (info: RelayReconnectInfo) => void;
   readonly onAuditEvent?: (event: RelayAuditEvent) => void;
   readonly onError?: (error: Error) => void;
