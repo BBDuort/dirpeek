@@ -64,7 +64,7 @@ export async function handleRelayRequest(
 
   if (url.pathname === RELAY_ROUTE_HEALTH) {
     if (method !== HTTP_METHOD_GET) {
-      return createMethodNotAllowedResponse(ALLOW_HEADER_HEALTH);
+      return createMethodNotAllowedResponse(ALLOW_HEADER_HEALTH, false);
     }
     return createHealthResponse();
   }
@@ -75,7 +75,7 @@ export async function handleRelayRequest(
       return createCorsPreflightResponse();
     }
     if (method !== HTTP_METHOD_POST) {
-      return createMethodNotAllowedResponse(CORS_ALLOW_METHODS_MCP);
+      return createMethodNotAllowedResponse(CORS_ALLOW_METHODS_MCP, true);
     }
 
     const authenticated = await authenticateMcpRequest(
@@ -106,7 +106,7 @@ export async function handleRelayRequest(
 
   if (url.pathname === RELAY_ROUTE_WS) {
     if (method !== HTTP_METHOD_GET) {
-      return createMethodNotAllowedResponse(ALLOW_HEADER_WS);
+      return createMethodNotAllowedResponse(ALLOW_HEADER_WS, false);
     }
 
     const authenticated = await authenticateWsRequest(request, url, env);

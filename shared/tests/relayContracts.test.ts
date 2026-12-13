@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   CACHE_CONTROL_NO_STORE,
+  CORS_ALLOW_HEADERS_MCP,
   GIT_DIFF_TIMEOUT_MS,
   HEADER_CACHE_CONTROL,
   HEADER_X_ROBOTS_TAG,
@@ -50,6 +51,15 @@ const SAMPLE_REQUEST_ID = "req-1";
 const SAMPLE_TIMESTAMP = 1700000000000;
 const SAMPLE_OFFLINE_MESSAGE = "Workspace offline";
 const EXPECTED_ENVELOPE_COUNT = 5;
+const EXPECTED_CORS_MCP_HEADER_PROTOCOL_VERSION = "MCP-Protocol-Version";
+const EXPECTED_CORS_MCP_HEADERS = [
+  "Authorization",
+  "Content-Type",
+  "Accept",
+  "Mcp-Session-Id",
+  EXPECTED_CORS_MCP_HEADER_PROTOCOL_VERSION,
+] as const;
+const HEADER_LIST_SEPARATOR = ",";
 
 describe("relay contracts", () => {
   it("exports canonical route paths and HTTP status codes", () => {
@@ -84,6 +94,14 @@ describe("relay contracts", () => {
     expect(RELAY_SECURITY_HEADERS[HEADER_X_ROBOTS_TAG]).toBe(
       X_ROBOTS_TAG_NOINDEX,
     );
+  });
+
+  it("includes MCP-Protocol-Version and Streamable HTTP headers in CORS_ALLOW_HEADERS_MCP", () => {
+    const allowedHeaders = CORS_ALLOW_HEADERS_MCP.split(
+      HEADER_LIST_SEPARATOR,
+    ).map((header) => header.trim());
+    expect(allowedHeaders).toContain(EXPECTED_CORS_MCP_HEADER_PROTOCOL_VERSION);
+    expect(allowedHeaders).toEqual([...EXPECTED_CORS_MCP_HEADERS]);
   });
 
   it("supports minimal liveness health response and all RelayEnvelope variants", () => {

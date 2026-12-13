@@ -52,6 +52,7 @@ const EMPTY_BODY = "";
 const WHITESPACE_SECRET = "   ";
 const ENCODED_SECRET_RAW = "secret+with/slash=1";
 const INVALID_PERCENT_SEGMENT = "%E0%A4%A";
+const HEADER_MCP_PROTOCOL_VERSION = "MCP-Protocol-Version";
 const PING_REQUEST = {
   jsonrpc: JSON_RPC_VERSION,
   id: ONE,
@@ -83,16 +84,29 @@ describe("relay router and authentication", () => {
     expect(harness.forwardedRequests).toHaveLength(ZERO);
   });
 
-  it("returns 405 with Allow and security headers on disallowed methods", async () => {
+  it("returns 405 with Allow, security headers, and MCP-only CORS on disallowed methods", async () => {
     const harness = createRelayHarness();
     const disallowedCases = [
-      { path: RELAY_ROUTE_HEALTH, method: HTTP_METHOD_POST },
-      { path: RELAY_ROUTE_HEALTH, method: HTTP_METHOD_DELETE },
-      { path: RELAY_ROUTE_MCP, method: HTTP_METHOD_GET },
-      { path: RELAY_ROUTE_MCP, method: HTTP_METHOD_DELETE },
-      { path: `${RELAY_MCP_PATH_PREFIX}${TEST_SECRET}`, method: HTTP_METHOD_GET },
-      { path: RELAY_ROUTE_WS, method: HTTP_METHOD_POST },
-      { path: RELAY_ROUTE_WS, method: HTTP_METHOD_PUT },
+      { path: RELAY_ROUTE_HEALTH, method: HTTP_METHOD_POST, expectCors: false },
+      {
+        path: RELAY_ROUTE_HEALTH,
+        method: HTTP_METHOD_DELETE,
+        expectCors: false,
+      },
+      { path: RELAY_ROUTE_MCP, method: HTTP_METHOD_GET, expectCors: true },
+      { path: RELAY_ROUTE_MCP, method: HTTP_METHOD_DELETE, expectCors: true },
+      {
+        path: `${RELAY_MCP_PATH_PREFIX}${TEST_SECRET}`,
+        method: HTTP_METHOD_GET,
+        expectCors: true,
+      },
+      {
+        path: `${RELAY_MCP_PATH_PREFIX}${TEST_SECRET}`,
+        method: HTTP_METHOD_DELETE,
+        expectCors: true,
+      },
+      { path: RELAY_ROUTE_WS, method: HTTP_METHOD_POST, expectCors: false },
+      { path: RELAY_ROUTE_WS, method: HTTP_METHOD_PUT, expectCors: false },
     ];
 
     for (const testCase of disallowedCases) {
@@ -105,10 +119,19 @@ describe("relay router and authentication", () => {
       expect(await response.text()).toBe(EMPTY_BODY);
       expect(response.headers.get(HEADER_ALLOW)).toBeTruthy();
       assertSecurityHeaders(response);
+      if (testCase.expectCors) {
+        expect(response.headers.get(HEADER_ACCESS_CONTROL_ALLOW_ORIGIN)).toBe(
+          CORS_ALLOW_ORIGIN_ALL,
+        );
+      } else {
+        expect(
+          response.headers.get(HEADER_ACCESS_CONTROL_ALLOW_ORIGIN),
+        ).toBeNull();
+      }
     }
   });
 
-  it("returns minimal liveness JSON on GET /health without exposing state or secrets", async () => {
+  it("returns minimal liveness JSON on GET /health without exposing state, secrets, or CORS headers", async () => {
     const harnessWithoutSecret = createRelayHarness(null);
     const response = await harnessWithoutSecret.dispatch(
       new Request(`${TEST_ORIGIN}${RELAY_ROUTE_HEALTH}`, {
@@ -118,6 +141,7 @@ describe("relay router and authentication", () => {
 
     expect(response.status).toBe(HTTP_STATUS_OK);
     assertSecurityHeaders(response);
+    expect(response.headers.get(HEADER_ACCESS_CONTROL_ALLOW_ORIGIN)).toBeNull();
     expect(response.headers.get(HEADER_CONTENT_TYPE)).toContain(
       "application/json",
     );
@@ -127,7 +151,7 @@ describe("relay router and authentication", () => {
     expect(harnessWithoutSecret.forwardedRequests).toHaveLength(ZERO);
   });
 
-  it("handles OPTIONS CORS preflight on /mcp and /mcp/<secret> with 204", async () => {
+  it("handles OPTIONS CORS preflight on /mcp and /mcp/<secret> with 204 including MCP-Protocol-Version", async () => {
     const harness = createRelayHarness();
     const preflightPaths = [
       RELAY_ROUTE_MCP,
@@ -152,6 +176,9 @@ describe("relay router and authentication", () => {
       expect(response.headers.get(HEADER_ACCESS_CONTROL_ALLOW_HEADERS)).toBe(
         CORS_ALLOW_HEADERS_MCP,
       );
+      expect(
+        response.headers.get(HEADER_ACCESS_CONTROL_ALLOW_HEADERS),
+      ).toContain(HEADER_MCP_PROTOCOL_VERSION);
       expect(response.headers.get(HEADER_ACCESS_CONTROL_MAX_AGE)).toBe(
         String(CORS_MAX_AGE_SECONDS),
       );

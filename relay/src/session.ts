@@ -143,7 +143,7 @@ export class RelaySession<TSocket extends RelayWebSocket = WebSocket> {
 
     if (url.pathname === RELAY_ROUTE_WS) {
       if (method !== HTTP_METHOD_GET) {
-        return createMethodNotAllowedResponse(ALLOW_HEADER_WS);
+        return createMethodNotAllowedResponse(ALLOW_HEADER_WS, false);
       }
       const upgradeHeader = request.headers.get(HEADER_UPGRADE);
       if (
@@ -157,7 +157,7 @@ export class RelaySession<TSocket extends RelayWebSocket = WebSocket> {
 
     if (url.pathname === RELAY_ROUTE_MCP) {
       if (method !== HTTP_METHOD_POST) {
-        return createMethodNotAllowedResponse(CORS_ALLOW_METHODS_MCP);
+        return createMethodNotAllowedResponse(CORS_ALLOW_METHODS_MCP, true);
       }
       return this.handleMcpRequest(request);
     }

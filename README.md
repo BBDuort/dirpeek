@@ -2,7 +2,7 @@
 
 A plug-and-play, strictly read-only local folder bridge for web AIs: cut Repomix context bloat through native MCP, without external tunnel binaries.
 
-**Status: Early development — Milestone 1 (Local Read-Only Engine, Hardwired Security Fence, and Diet MCP Dispatcher) and Milestone 2A (Cloudflare Worker + Hibernating Durable Object Relay).** The `@dirpeek/shared` protocol package, `@dirpeek/cli` local read-only MCP engine, and `@dirpeek/relay` Cloudflare Worker/Durable Object relay are implemented and tested across all three workspaces (`shared`, `cli`, `relay`). The interactive `dirpeek` CLI daemon (Milestone 3) and `/view/` HTML surface (Milestone 4) are not implemented yet.
+**Status: Early development — Milestone 1 (Local Read-Only Engine, Hardwired Security Fence, and Diet MCP Dispatcher) and Milestone 2 (2A + 2B: Cloudflare Worker + Hibernating Durable Object Relay, Streamable HTTP CORS Polish, Wrangler/`workerd` Verification, and Self-Host Deploy Guide) are complete.** The `@dirpeek/shared` protocol package, `@dirpeek/cli` local read-only MCP engine, and `@dirpeek/relay` Cloudflare Worker/Durable Object relay are implemented and verified across all three workspaces (`shared`, `cli`, `relay`). The interactive `dirpeek` CLI daemon (Milestone 3) and `/view/` HTML surface (Milestone 4) are not implemented yet.
 
 ## Local development & verification
 
@@ -12,9 +12,38 @@ Requires **Node.js 20+**.
 npm install
 npm run typecheck
 npm test
+npm run relay:dry-run
 ```
 
-## Planned end-to-end workflow (Milestones 2–3)
+## Self-host your private Cloudflare relay (Free Tier)
+
+`@dirpeek/relay` runs on the **Cloudflare Workers Free Tier** using a SQLite-backed Hibernating Durable Object (`new_sqlite_classes` in [relay/wrangler.toml](relay/wrangler.toml)) with zero cloud file storage.
+
+```bash
+npm install
+npx wrangler login
+cd relay
+npx wrangler secret put DIRPEEK_SECRET
+npm run deploy
+```
+
+Tip: generate a strong random value for `DIRPEEK_SECRET` before running `npx wrangler secret put DIRPEEK_SECRET`:
+
+```bash
+node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
+```
+
+Verify your deployed relay liveness (replace `<your-worker-subdomain>` with the `workers.dev` URL printed by Wrangler):
+
+```bash
+curl -i https://dirpeek-relay.<your-worker-subdomain>.workers.dev/health
+```
+
+Expected response: `HTTP 200` with `{"ok":true}` and `Cache-Control: no-store` / `X-Robots-Tag: noindex, nofollow, noarchive`. Unknown routes intentionally return an empty `404`, and authenticated `POST /mcp` requests return `503` (`WORKSPACE_OFFLINE`) until a local CLI connects on `/ws` (Milestone 3).
+
+You can also validate the bundle locally before deploying (`npm run relay:dry-run`) or run the relay locally against `workerd` (`npm run relay:dev`).
+
+## Planned end-to-end workflow (Milestone 3)
 
 ```text
 cd my-project

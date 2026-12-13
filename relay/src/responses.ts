@@ -43,11 +43,19 @@ export function createDarkNotFoundResponse(): Response {
   });
 }
 
-export function createMethodNotAllowedResponse(allowHeader: string): Response {
+export function createMethodNotAllowedResponse(
+  allowHeader: string,
+  includeCors: boolean,
+): Response {
   return new Response(null, {
     status: HTTP_STATUS_METHOD_NOT_ALLOWED,
     headers: createSecurityHeaders({
       [HEADER_ALLOW]: allowHeader,
+      ...(includeCors
+        ? {
+            [HEADER_ACCESS_CONTROL_ALLOW_ORIGIN]: CORS_ALLOW_ORIGIN_ALL,
+          }
+        : {}),
     }),
   });
 }

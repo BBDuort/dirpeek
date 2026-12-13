@@ -28,7 +28,7 @@ export const RELAY_SECURITY_HEADERS = {
 export const CORS_ALLOW_ORIGIN_ALL = "*";
 export const CORS_ALLOW_METHODS_MCP = "POST, OPTIONS";
 export const CORS_ALLOW_HEADERS_MCP =
-  "Authorization, Content-Type, Accept, Mcp-Session-Id";
+  "Authorization, Content-Type, Accept, Mcp-Session-Id, MCP-Protocol-Version";
 export const CORS_MAX_AGE_SECONDS = 86400;
 
 export const RELAY_REQUEST_TIMEOUT_MS = 15000;

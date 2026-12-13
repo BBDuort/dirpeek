@@ -20,6 +20,9 @@ Release entries are prepared manually only upon explicit user request immediatel
 - Streamable HTTP MCP forwarding over the CLI WebSocket, with request correlation, notification acceptance, workspace-offline responses, and request timeouts.
 - Hibernating CLI socket recovery, automatic ping/pong responses, and session replacement that closes the previous socket and immediately fails its pending requests.
 - Nineteen relay tests covering routing, authentication, MCP forwarding, payload limits, timeouts, hibernation, and session replacement using a Node test shim for `cloudflare:workers`.
+- Wrangler development, dry-run bundling, and deployment scripts in the relay workspace, with root `relay:dev`, `relay:dry-run`, and `relay:deploy` shortcuts.
+- A self-host deployment guide covering Cloudflare authentication, `DIRPEEK_SECRET` setup, deployment, and liveness verification.
+- Shared contract coverage for allowed MCP CORS headers and expanded router assertions for preflight and route-specific CORS behavior.
 
 ### Changed
 
@@ -29,6 +32,13 @@ Release entries are prepared manually only upon explicit user request immediatel
 - Expanded architecture documentation with the planned Milestone 2 relay protocol and security requirements, including authentication, HTTP responses, hibernation, session replacement, and in-memory forwarding.
 - Registered `relay` as the third npm workspace, added Cloudflare Workers type definitions, and included relay source and tests in workspace typechecking and the Vitest suite.
 - Updated README and architecture documentation to describe the implemented Milestone 2A relay and its module boundaries.
+- Allowed `MCP-Protocol-Version` in MCP CORS preflight requests.
+- Updated README and architecture documentation for Milestone 2B CORS behavior and the Wrangler development and deployment workflow.
+
+### Fixed
+
+- Included `Access-Control-Allow-Origin: *` on MCP `405` responses while keeping CORS headers absent from `/health`, `/ws`, and unknown-route responses.
+- Corrected the README secret-generation command to explicitly load `require('node:crypto')` before calling `randomBytes`.
 
 ### Security
 
