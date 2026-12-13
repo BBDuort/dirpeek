@@ -1,15 +1,15 @@
 # Architecture
 
-This document describes the architecture of `dirpeek`. **Milestone 1** (`shared/` and `cli/` local read-only engine, security fence, four bounded tools, and MCP JSON-RPC dispatcher) and **Milestone 2 (2A + 2B)** (`relay/` Cloudflare Worker + Hibernating Durable Object relay, Streamable HTTP CORS polish, Wrangler/`workerd` verification, and self-host deployment workflow) are implemented; the interactive `dirpeek` CLI/WebSocket daemon (Milestone 3) and the `/view/` HTML surface (Milestone 4) remain planned.
+This document describes the architecture of `dirpeek`. **Milestone 1** (`shared/` and `cli/` local read-only engine, security fence, four bounded tools, and MCP JSON-RPC dispatcher), **Milestone 2 (2A + 2B)** (`relay/` Cloudflare Worker + Hibernating Durable Object relay, Streamable HTTP CORS polish, Wrangler/`workerd` verification, and self-host deployment workflow), and **Milestone 3A** (Node 20+ `dist/` TypeScript build pipeline for `@dirpeek/shared` and `@dirpeek/cli`, outbound WebSocket relay client in `cli/src/relay/`, and live `.gitignore` cache invalidation) are implemented; the interactive `dirpeek` CLI entrypoint/daemon (Milestone 3B) and the `/view/` HTML surface (Milestone 4) remain planned.
 
 ## Monorepo and two-part design
 
-`dirpeek` uses an npm workspaces TypeScript/Node.js monorepo (`Node >= 20`, ESM, strict TypeScript, Vitest).
+`dirpeek` uses an npm workspaces TypeScript/Node.js monorepo (`Node >= 20`, ESM, strict TypeScript, Vitest). `@dirpeek/shared` and `@dirpeek/cli` compile via `tsc -p tsconfig.build.json` (`npm run build`) to native ESM + `.d.ts` output under `dist/`.
 
 | Component | Status | Responsibility |
 | --- | --- | --- |
-| `shared/` (`@dirpeek/shared`) | Implemented (Milestone 1 + Milestone 2 contracts) | Shared protocol constants (`shared/src/constants.ts`), relay constants (`shared/src/relayConstants.ts`), JSON-RPC 2.0 / MCP contracts (`shared/src/types.ts`), and relay wire/HTTP contracts (`shared/src/relayTypes.ts`). |
-| `cli/` (`@dirpeek/cli`) | Implemented (Milestone 1 engine) | Hardwired local security fence (`cli/src/security/`), 4 bounded read-only tools (`cli/src/tools/`), and MCP JSON-RPC dispatcher (`cli/src/mcp/`). Interactive daemon & WebSocket client belong to Milestone 3. |
+| `shared/` (`@dirpeek/shared`) | Implemented (Milestone 1 + Milestone 2 contracts + Milestone 3A `dist/` build) | Shared protocol constants (`shared/src/constants.ts`), relay constants (`shared/src/relayConstants.ts`), JSON-RPC 2.0 / MCP contracts (`shared/src/types.ts`), and relay wire/HTTP contracts (`shared/src/relayTypes.ts`), compiled to `shared/dist/`. |
+| `cli/` (`@dirpeek/cli`) | Implemented (Milestone 1 engine + Milestone 3A transport & `dist/` build) | Hardwired local security fence (`cli/src/security/`) with live `.gitignore` invalidation, 4 bounded read-only tools (`cli/src/tools/`), MCP JSON-RPC dispatcher (`cli/src/mcp/`), and outbound WebSocket relay client (`cli/src/relay/`), compiled to `cli/dist/`. Interactive CLI entrypoint, `dirpeek init`, local config persistence, and terminal formatting belong to Milestone 3B. |
 | `relay/` (`@dirpeek/relay`) | Implemented (Milestone 2A + 2B complete) | TypeScript Cloudflare Worker plus a Hibernating Durable Object (`DirpeekRelayDurableObject`) configured with a free-tier `new_sqlite_classes` migration (`relay/wrangler.toml`) and Wrangler scripts (`dev`, `dry-run`, `deploy`). Accepts the local CLI's outbound WebSocket on `/ws` and bridges inbound Streamable HTTP MCP JSON-RPC requests on `/mcp` and `/mcp/<secret>` purely in memory. Phase 2 adds zero-JS HTML/plain-text endpoints under `/view/<ephemeral-token>/` (Milestone 4). |
 
 The CLI opens the outbound connection; no external tunnel binary is required. A sticky MCP URL routes requests to the connected CLI and its currently latched folder. The relay has zero cloud file storage: it forwards requests and bounded responses in memory, without persisting file contents or writing payloads to cloud logs. A disconnected CLI must leave no folder available through the relay.
@@ -26,7 +26,7 @@ The CLI opens the outbound connection; no external tunnel binary is required. A 
 | `cli/src/errors.ts` | `SecurityFenceError`, `InvalidParamsError`, and `ToolExecutionError`. |
 | `cli/src/security/pathGuard.ts` | Canonical `fs.realpath` containment checks, null-byte/`..`/external-absolute rejection, symlink escape detection, and POSIX relative path normalization. |
 | `cli/src/security/secretDenylist.ts` | Non-overridable case-insensitive segment matcher for `.env`, `.env.*`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa*`, `id_ed25519*`, `credentials.json`, `.git`, and `node_modules`. |
-| `cli/src/security/ignoreFilter.ts` | Root and nested `.gitignore` matcher backed by `ignore`; evaluated after `secretDenylist` so negation rules cannot bypass secret denial. |
+| `cli/src/security/ignoreFilter.ts` | Root and nested `.gitignore` matcher backed by `ignore` with live `fs.stat` + racy-window cache invalidation so additions, edits, and deletions take effect immediately; evaluated after `secretDenylist` so negation rules cannot bypass secret denial. |
 | `cli/src/security/binaryGuard.ts` | Known binary extension checks and `BINARY_SNIFF_BYTES` null-byte / UTF-8 / control-ratio sniffing. |
 | `cli/src/security/workspaceFence.ts` | Unified `WorkspaceFence` exposing `resolveAllowedPath`, `isPathAllowed`, `assertReadableTextFile`, and deterministic filtered `listAllowedDirectoryEntries`. |
 | `cli/src/tools/tree.ts` | Deterministic sorted directory tree walk bounded by depth, entry count, and UTF-8 byte budget. |
@@ -35,6 +35,13 @@ The CLI opens the outbound connection; no external tunnel binary is required. A 
 | `cli/src/tools/gitDiff.ts` | Shell-free `child_process.execFile` `git diff --relative --no-ext-diff --no-textconv --no-color` runner that scrubs secret/ignored/binary diff sections and enforces `maxBytes`. |
 | `cli/src/mcp/schemas.ts` | Exact `MCP_TOOL_DEFINITIONS` for the 4 read-only tools and strict runtime parameter validators. |
 | `cli/src/mcp/dispatcher.ts` | `createMcpDispatcher(workspaceRoot)` handling `initialize`, `notifications/initialized`, `ping`, `tools/list`, and `tools/call`. |
+| `cli/src/relay/constants.ts` | Named reconnect backoff, close-timeout, buffer-limit, audit-formatting, and transport error constants. |
+| `cli/src/relay/types.ts` | Types for `RelayClient`, `RelayClientOptions`, `RelayClientState`, `RelayAuditEvent`, `RelayCloseInfo`, and `RelayReconnectInfo`. |
+| `cli/src/relay/url.ts` | `buildRelayWebSocketUrl` (`http(s)` -> `ws(s)`, trailing-slash normalization, `/ws` suffix, query rejection) and `buildRelayAuthHeaders` (`Authorization: Bearer <secret>`). |
+| `cli/src/relay/backoff.ts` | Pure bounded exponential backoff with jitter (`computeReconnectDelayMs`). |
+| `cli/src/relay/envelopes.ts` | Bounded WebSocket frame UTF-8 decoding (`MAX_RELAY_PAYLOAD_BYTES`), strict `RelayServerToClientEnvelope` validation, and bounded outbound envelope serialization. |
+| `cli/src/relay/audit.ts` | Safe structured audit metadata builder (`createAuditEvent`) emitting timestamps, methods, tool names, bounded path/line-range summaries, byte sizes, durations, and statuses without ever logging file contents, secret values, or auth tokens. |
+| `cli/src/relay/client.ts` | `createRelayClient` managing outbound `ws` connections on `/ws`, `McpDispatcher` request/notification bridging, hibernation `"ping"`/`"pong"` keepalives, non-reconnecting hot-swap handling on close code `4001`, transient exponential-backoff reconnects, clean shutdown (`1000`), and `onAuditEvent`. |
 | `relay/wrangler.toml` | Cloudflare Workers configuration binding `RELAY_DO` to `DirpeekRelayDurableObject` with a Workers Free Tier compatible `new_sqlite_classes` migration (`tag = "v1"`). |
 | `relay/src/constants.ts` | Relay-local named HTTP, WebSocket state, SHA-256 digest, internal routing, and error-message constants (zero duplicated `@dirpeek/shared` constants). |
 | `relay/src/types.ts` | `RelayEnv` (`DIRPEEK_SECRET` + `RELAY_DO`) and structural Durable Object/WebSocket runtime interfaces. |
@@ -47,12 +54,11 @@ The CLI opens the outbound connection; no external tunnel binary is required. A 
 | `relay/src/durableObject.ts` | `DirpeekRelayDurableObject` (`extends DurableObject<RelayEnv>`) wiring Cloudflare Workers lifecycle hooks (`fetch`, `webSocketMessage`, `webSocketClose`, `webSocketError`) to `RelaySession`. |
 | `relay/src/index.ts` | Cloudflare Worker entrypoint exporting `DirpeekRelayDurableObject` and the default `ExportedHandler<RelayEnv>`. |
 
-### Planned Milestone 3–4 modules
+### Planned Milestone 3B–4 modules
 
 | Module | Responsibility |
 | --- | --- |
-| `relay_client` (Milestone 3) | Outbound WebSocket connection lifecycle and request/response transport. |
-| `cli` daemon (Milestone 3) | Argument handling, folder latching, startup/shutdown, and live terminal audit feed. |
+| `cli` interactive daemon (Milestone 3B) | Interactive CLI entrypoint, `dirpeek init`, local config persistence, argument handling, folder latching, startup/shutdown, and live terminal audit formatting. |
 | `relay/` `/view/` surface (Milestone 4) | Phase 2 token-protected zero-JS HTML/plain-text endpoints under `/view/<ephemeral-token>/`. |
 
 ## Hardwired security fence & resource caps
@@ -98,6 +104,6 @@ The Cloudflare Worker + Durable Object relay (`relay/`) and Milestone 3 CLI tran
 
 1. **Local Engine & Security Suite (Implemented):** npm workspaces TypeScript monorepo (`shared/`, `cli/`), hardwired security fence, 4 bounded tools, MCP dispatcher, and Vitest security/tool/MCP test suites.
 2. **Cloudflare Relay (Implemented — Milestone 2A + 2B):** Core Cloudflare Worker + Hibernating Durable Object (`relay/`), free-tier `new_sqlite_classes` Wrangler migration, constant-time auth, Streamable HTTP `/mcp` bridge with `MCP-Protocol-Version` and `405` CORS polish, hot-swap race safety, zero cloud file storage, Vitest suite, real Wrangler dry-run bundling + local `workerd` smoke verification, and self-host deployment guide.
-3. **Plug-and-Play Hot-Swap CLI:** Deliver `dirpeek` startup, the sticky MCP URL, live audit feed, clean shutdown, and folder switching without client reconfiguration.
+3. **Plug-and-Play Hot-Swap CLI (Milestone 3A Implemented; 3B Planned):** Milestone 3A delivers the Node 20+ `dist/` TypeScript build pipeline (`@dirpeek/shared` & `@dirpeek/cli`), the outbound WebSocket relay client (`cli/src/relay/`) with Bearer auth, hibernation keepalive, non-reconnecting `4001` hot-swap handling, transient exponential-backoff reconnect, structured audit hooks, and live `.gitignore` cache invalidation. Milestone 3B will deliver the interactive `dirpeek` startup, `dirpeek init`, local config persistence, sticky MCP URL presentation, live terminal audit feed, and clean shutdown.
 4. **Phase 2 Browser Agent View:** Add token-protected zero-JS HTML/plain-text access, bounded views, and the required no-index/no-store headers.
 5. **Public Release:** Complete security and interoperability verification, installation and setup documentation, user-requested release notes, and a reviewed versioned release.

@@ -180,4 +180,88 @@ describe("security fence", () => {
     const valid = await fence.assertReadableTextFile("data/valid.txt");
     expect(valid.relativePath).toBe("data/valid.txt");
   });
+
+  it("reloads root and nested gitignore changes live without allowing secret negation bypass", async () => {
+    const ws = await makeWorkspace();
+    await writeWorkspaceFile(ws.root, "notes.txt", "hello\n");
+    await writeWorkspaceFile(ws.root, "temp.tmp", "temporary\n");
+    await writeWorkspaceFile(ws.root, ".env", "API_SECRET=top-secret\n");
+    await writeWorkspaceFile(ws.root, "sub/alpha.txt", "alpha\n");
+    await writeWorkspaceFile(ws.root, "sub/beta.txt", "beta\n");
+
+    const fence = await createWorkspaceFence(ws.root);
+
+    const initialResolved = await fence.resolveAllowedPath("notes.txt");
+    expect(initialResolved.relativePath).toBe("notes.txt");
+    const initialRootNames = (
+      await fence.listAllowedDirectoryEntries(fence.canonicalRoot, "")
+    ).map((entry) => entry.name);
+    expect(initialRootNames).toContain("notes.txt");
+    expect(initialRootNames).toContain("temp.tmp");
+
+    await writeWorkspaceFile(ws.root, ".gitignore", "notes.txt\n!.env\n");
+
+    await expect(fence.resolveAllowedPath("notes.txt")).rejects.toMatchObject({
+      name: "SecurityFenceError",
+      code: "IGNORED_PATH",
+    });
+    await expect(fence.resolveAllowedPath(".env")).rejects.toMatchObject({
+      name: "SecurityFenceError",
+      code: "SECRET_DENIED",
+    });
+    const afterAddRootNames = (
+      await fence.listAllowedDirectoryEntries(fence.canonicalRoot, "")
+    ).map((entry) => entry.name);
+    expect(afterAddRootNames).not.toContain("notes.txt");
+    expect(afterAddRootNames).not.toContain(".env");
+    expect(afterAddRootNames).toContain("temp.tmp");
+
+    await writeWorkspaceFile(ws.root, ".gitignore", "temp.tmp\n!.env\n");
+
+    const reAllowedNotes = await fence.resolveAllowedPath("notes.txt");
+    expect(reAllowedNotes.relativePath).toBe("notes.txt");
+    await expect(fence.resolveAllowedPath("temp.tmp")).rejects.toMatchObject({
+      name: "SecurityFenceError",
+      code: "IGNORED_PATH",
+    });
+    await expect(fence.resolveAllowedPath(".env")).rejects.toMatchObject({
+      name: "SecurityFenceError",
+      code: "SECRET_DENIED",
+    });
+    const afterEditRootNames = (
+      await fence.listAllowedDirectoryEntries(fence.canonicalRoot, "")
+    ).map((entry) => entry.name);
+    expect(afterEditRootNames).toContain("notes.txt");
+    expect(afterEditRootNames).not.toContain("temp.tmp");
+
+    await writeWorkspaceFile(ws.root, "sub/.gitignore", "alpha.txt\n");
+    await expect(fence.resolveAllowedPath("sub/alpha.txt")).rejects.toMatchObject({
+      name: "SecurityFenceError",
+      code: "IGNORED_PATH",
+    });
+    const subDirPath = path.join(fence.canonicalRoot, "sub");
+    const subNamesAfterAdd = (
+      await fence.listAllowedDirectoryEntries(subDirPath, "sub")
+    ).map((entry) => entry.name);
+    expect(subNamesAfterAdd).not.toContain("alpha.txt");
+    expect(subNamesAfterAdd).toContain("beta.txt");
+
+    await fs.unlink(path.join(ws.root, ".gitignore"));
+    await fs.unlink(path.join(ws.root, "sub/.gitignore"));
+
+    const afterDeleteTemp = await fence.resolveAllowedPath("temp.tmp");
+    expect(afterDeleteTemp.relativePath).toBe("temp.tmp");
+    const afterDeleteAlpha = await fence.resolveAllowedPath("sub/alpha.txt");
+    expect(afterDeleteAlpha.relativePath).toBe("sub/alpha.txt");
+    await expect(fence.resolveAllowedPath(".env")).rejects.toMatchObject({
+      name: "SecurityFenceError",
+      code: "SECRET_DENIED",
+    });
+    const finalRootNames = (
+      await fence.listAllowedDirectoryEntries(fence.canonicalRoot, "")
+    ).map((entry) => entry.name);
+    expect(finalRootNames).toContain("notes.txt");
+    expect(finalRootNames).toContain("temp.tmp");
+    expect(finalRootNames).not.toContain(".env");
+  });
 });

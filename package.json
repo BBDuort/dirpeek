@@ -12,6 +12,7 @@
     "relay"
   ],
   "scripts": {
+    "build": "npm run build --workspace=@dirpeek/shared && npm run build --workspace=@dirpeek/cli",
     "typecheck": "npm run typecheck --workspaces",
     "test": "vitest run",
     "test:watch": "vitest",

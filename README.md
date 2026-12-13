@@ -2,7 +2,7 @@
 
 A plug-and-play, strictly read-only local folder bridge for web AIs: cut Repomix context bloat through native MCP, without external tunnel binaries.
 
-**Status: Early development — Milestone 1 (Local Read-Only Engine, Hardwired Security Fence, and Diet MCP Dispatcher) and Milestone 2 (2A + 2B: Cloudflare Worker + Hibernating Durable Object Relay, Streamable HTTP CORS Polish, Wrangler/`workerd` Verification, and Self-Host Deploy Guide) are complete.** The `@dirpeek/shared` protocol package, `@dirpeek/cli` local read-only MCP engine, and `@dirpeek/relay` Cloudflare Worker/Durable Object relay are implemented and verified across all three workspaces (`shared`, `cli`, `relay`). The interactive `dirpeek` CLI daemon (Milestone 3) and `/view/` HTML surface (Milestone 4) are not implemented yet.
+**Status: Early development — Milestone 1 (Local Read-Only Engine, Hardwired Security Fence, and Diet MCP Dispatcher), Milestone 2 (2A + 2B: Cloudflare Worker + Hibernating Durable Object Relay, Streamable HTTP CORS Polish, Wrangler/`workerd` Verification, and Self-Host Deploy Guide), and Milestone 3A (Node 20+ `dist/` TypeScript Build Pipeline, Outbound WebSocket Relay Client, and Live `.gitignore` Reload) are complete.** The `@dirpeek/shared` protocol package, `@dirpeek/cli` local read-only MCP engine + outbound WebSocket relay transport, and `@dirpeek/relay` Cloudflare Worker/Durable Object relay are implemented and verified across all three workspaces (`shared`, `cli`, `relay`). The interactive `dirpeek` CLI entrypoint / `dirpeek init` (Milestone 3B) and `/view/` HTML surface (Milestone 4) are not implemented yet.
 
 ## Local development & verification
 
@@ -10,6 +10,7 @@ Requires **Node.js 20+**.
 
 ```bash
 npm install
+npm run build
 npm run typecheck
 npm test
 npm run relay:dry-run

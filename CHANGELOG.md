@@ -23,6 +23,10 @@ Release entries are prepared manually only upon explicit user request immediatel
 - Wrangler development, dry-run bundling, and deployment scripts in the relay workspace, with root `relay:dev`, `relay:dry-run`, and `relay:deploy` shortcuts.
 - A self-host deployment guide covering Cloudflare authentication, `DIRPEEK_SECRET` setup, deployment, and liveness verification.
 - Shared contract coverage for allowed MCP CORS headers and expanded router assertions for preflight and route-specific CORS behavior.
+- Milestone 3A outbound WebSocket relay client using `ws`, with Bearer authentication, MCP request and notification dispatch, ping/pong keepalives, bounded reconnect backoff with jitter, and clean shutdown.
+- Session replacement handling that stops automatic reconnection after WebSocket close code `4001`.
+- Structured audit hooks reporting request metadata, tool argument summaries, response sizes, durations, and statuses without including file contents or search queries.
+- Eight relay client tests covering URL and secret validation, backoff, authenticated forwarding, audit metadata, heartbeats, replacement, reconnects, shutdown, dispatcher failures, and payload caps.
 
 ### Changed
 
@@ -34,11 +38,14 @@ Release entries are prepared manually only upon explicit user request immediatel
 - Updated README and architecture documentation to describe the implemented Milestone 2A relay and its module boundaries.
 - Allowed `MCP-Protocol-Version` in MCP CORS preflight requests.
 - Updated README and architecture documentation for Milestone 2B CORS behavior and the Wrangler development and deployment workflow.
+- Added `npm run build` to compile shared and CLI packages to native ESM, type declarations, and source maps in `dist/`; package exports now resolve to compiled output.
+- Updated README setup instructions and architecture module boundaries for Milestone 3A, with the interactive CLI entrypoint and initialization workflow remaining planned for Milestone 3B.
 
 ### Fixed
 
 - Included `Access-Control-Allow-Origin: *` on MCP `405` responses while keeping CORS headers absent from `/health`, `/ws`, and unknown-route responses.
 - Corrected the README secret-generation command to explicitly load `require('node:crypto')` before calling `randomBytes`.
+- Invalidated cached root and nested `.gitignore` matchers when files are added, edited, or deleted, with regression coverage preserving secret-denylist precedence.
 
 ### Security
 
@@ -46,3 +53,4 @@ Release entries are prepared manually only upon explicit user request immediatel
 - Constrained, shell-free `git_diff` execution with external diff helpers and text conversion disabled, filtering secret, ignored, and binary diff sections before returning output.
 - Relay authentication fails closed without `DIRPEEK_SECRET`, compares SHA-256 token digests without early byte exits, accepts MCP Bearer or path tokens, and rejects query-string credentials; MCP forwarding strips authentication secrets.
 - Relay routing defaults to empty `404` responses, exposes minimal liveness at `/health`, and applies no-store and no-index headers. HTTP bodies and WebSocket frames have byte limits and runtime validation; forwarding uses memory without cloud storage or payload logging.
+- Validated inbound CLI relay envelopes and UTF-8 frames, bounded inbound and outbound payloads, and returned relay errors for malformed frames, oversized responses, and local dispatcher failures.

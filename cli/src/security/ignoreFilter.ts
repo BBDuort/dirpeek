@@ -1,7 +1,15 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import ignoreModule, { type Ignore } from "ignore";
-import { GITIGNORE_FILENAME, ONE, POSIX_SEPARATOR, UTF8_ENCODING, ZERO } from "../constants.js";
+import {
+  GITIGNORE_FILENAME,
+  GITIGNORE_STAT_RACY_WINDOW_MS,
+  NANOSECONDS_PER_MILLISECOND,
+  ONE,
+  POSIX_SEPARATOR,
+  UTF8_ENCODING,
+  ZERO,
+} from "../constants.js";
 import { toPosixRelativePath } from "./pathGuard.js";
 
 const createIgnore = ignoreModule as unknown as () => Ignore;
@@ -15,36 +23,101 @@ interface ScopedMatcher {
   matcher: Ignore | null;
 }
 
+type CachedDirMatcher =
+  | {
+      readonly exists: false;
+      readonly matcher: null;
+    }
+  | {
+      readonly exists: true;
+      readonly ino: bigint;
+      readonly size: bigint;
+      readonly mtimeNs: bigint;
+      readonly ctimeNs: bigint;
+      readonly loadedAtMs: number;
+      readonly content: string;
+      readonly matcher: Ignore;
+    };
+
+function isMissingFileError(error: unknown): boolean {
+  const nodeError = error as NodeJS.ErrnoException;
+  return nodeError.code === "ENOENT" || nodeError.code === "ENOTDIR";
+}
+
 export function createIgnoreFilter(canonicalRoot: string): IgnoreFilter {
-  const dirMatcherCache = new Map<string, Promise<Ignore | null>>();
+  const dirMatcherCache = new Map<string, CachedDirMatcher>();
 
   async function loadDirMatcher(relativeDir: string): Promise<Ignore | null> {
-    const existing = dirMatcherCache.get(relativeDir);
-    if (existing !== undefined) {
-      return existing;
+    const gitignorePath =
+      relativeDir === ""
+        ? path.join(canonicalRoot, GITIGNORE_FILENAME)
+        : path.join(canonicalRoot, relativeDir, GITIGNORE_FILENAME);
+
+    let stats;
+    try {
+      stats = await fs.stat(gitignorePath, { bigint: true });
+    } catch (error) {
+      if (isMissingFileError(error)) {
+        dirMatcherCache.set(relativeDir, { exists: false, matcher: null });
+        return null;
+      }
+      throw error;
     }
 
-    const loaderPromise = (async (): Promise<Ignore | null> => {
-      const gitignorePath =
-        relativeDir === ""
-          ? path.join(canonicalRoot, GITIGNORE_FILENAME)
-          : path.join(canonicalRoot, relativeDir, GITIGNORE_FILENAME);
-      try {
-        const content = await fs.readFile(gitignorePath, UTF8_ENCODING);
-        const matcher = createIgnore();
-        matcher.add(content);
-        return matcher;
-      } catch (error) {
-        const nodeError = error as NodeJS.ErrnoException;
-        if (nodeError.code === "ENOENT" || nodeError.code === "ENOTDIR") {
-          return null;
-        }
-        throw error;
-      }
-    })();
+    if (!stats.isFile()) {
+      dirMatcherCache.set(relativeDir, { exists: false, matcher: null });
+      return null;
+    }
 
-    dirMatcherCache.set(relativeDir, loaderPromise);
-    return loaderPromise;
+    const cached = dirMatcherCache.get(relativeDir);
+    const statMatches =
+      cached !== undefined &&
+      cached.exists &&
+      cached.ino === stats.ino &&
+      cached.size === stats.size &&
+      cached.mtimeNs === stats.mtimeNs &&
+      cached.ctimeNs === stats.ctimeNs;
+
+    if (statMatches) {
+      const mtimeMs = Number(stats.mtimeNs / NANOSECONDS_PER_MILLISECOND);
+      if (cached.loadedAtMs - mtimeMs > GITIGNORE_STAT_RACY_WINDOW_MS) {
+        return cached.matcher;
+      }
+    }
+
+    let content: string;
+    try {
+      content = await fs.readFile(gitignorePath, UTF8_ENCODING);
+    } catch (error) {
+      if (isMissingFileError(error)) {
+        dirMatcherCache.set(relativeDir, { exists: false, matcher: null });
+        return null;
+      }
+      throw error;
+    }
+
+    const nowMs = Date.now();
+    if (statMatches && cached.content === content) {
+      dirMatcherCache.set(relativeDir, {
+        ...cached,
+        loadedAtMs: nowMs,
+      });
+      return cached.matcher;
+    }
+
+    const matcher = createIgnore();
+    matcher.add(content);
+    dirMatcherCache.set(relativeDir, {
+      exists: true,
+      ino: stats.ino,
+      size: stats.size,
+      mtimeNs: stats.mtimeNs,
+      ctimeNs: stats.ctimeNs,
+      loadedAtMs: nowMs,
+      content,
+      matcher,
+    });
+    return matcher;
   }
 
   async function getMatchersForPath(segments: readonly string[]): Promise<readonly ScopedMatcher[]> {
