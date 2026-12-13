@@ -309,7 +309,7 @@ describe("dirpeek temp end-to-end with real loopback HTTP server", () => {
     const stdout = captured.getStdout();
     const stderr = captured.getStderr();
     expect(stdout).toContain(`${SAMPLE_TUNNEL_URL}/mcp/${TEMP_SESSION_TOKEN_PLACEHOLDER}`);
-    expect(stdout).toContain("tree, search, read_lines, git_diff");
+    expect(stdout).toContain("tree, search, read_lines, git_diff, outline");
     expect(stdout).toContain("Gemini");
     expect(stdout).toContain("ChatGPT");
     expect(stdout).toContain("No authentication");

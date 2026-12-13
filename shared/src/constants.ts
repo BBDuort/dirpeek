@@ -1,7 +1,7 @@
 export const MCP_PROTOCOL_VERSION = "2025-03-26";
 export const JSON_RPC_VERSION = "2.0";
 export const SERVER_NAME = "dirpeek";
-export const SERVER_VERSION = "0.3.0";
+export const SERVER_VERSION = "0.4.0";
 
 export const PARSE_ERROR = -32700;
 export const INVALID_REQUEST = -32600;
@@ -30,6 +30,7 @@ export const HTTP_STATUS_FORBIDDEN = 403;
 export const HTTP_STATUS_NOT_FOUND = 404;
 export const HTTP_STATUS_METHOD_NOT_ALLOWED = 405;
 export const HTTP_STATUS_PAYLOAD_TOO_LARGE = 413;
+export const HTTP_STATUS_UNSUPPORTED_MEDIA_TYPE = 415;
 export const HTTP_STATUS_UPGRADE_REQUIRED = 426;
 export const HTTP_STATUS_SERVICE_UNAVAILABLE = 503;
 export const HTTP_STATUS_GATEWAY_TIMEOUT = 504;
@@ -44,23 +45,31 @@ export const TOOL_TREE = "tree";
 export const TOOL_SEARCH = "search";
 export const TOOL_READ_LINES = "read_lines";
 export const TOOL_GIT_DIFF = "git_diff";
+export const TOOL_OUTLINE = "outline";
 
 export const ALLOWED_TOOL_NAMES = [
   TOOL_TREE,
   TOOL_SEARCH,
   TOOL_READ_LINES,
   TOOL_GIT_DIFF,
+  TOOL_OUTLINE,
 ] as const;
 
 export const DEFAULT_TREE_DEPTH = 4;
 export const MAX_TREE_DEPTH = 8;
 export const DEFAULT_TREE_ENTRIES = 200;
 export const MAX_TREE_ENTRIES = 500;
+export const MAX_TREE_GIT_RECENT_COMMITS = 5;
+export const MAX_TREE_GIT_STATUS_ENTRIES = 100;
+export const MAX_TREE_GIT_DIFF_STAT_BYTES = 4096;
 
 export const DEFAULT_SEARCH_MAX_HITS = 50;
 export const MAX_SEARCH_HITS = 100;
 export const DEFAULT_SEARCH_CONTEXT_LINES = 2;
 export const MAX_SEARCH_CONTEXT_LINES = 5;
+export const MAX_SEARCH_PATTERN_LENGTH = 256;
+export const MAX_SEARCH_LINE_CHARS = 500;
+export const LINE_TRUNCATION_MARKER = "...[truncated]";
 
 export const MAX_READ_BATCH_ITEMS = 8;
 export const DEFAULT_READ_LINES_LIMIT = 200;
@@ -71,8 +80,16 @@ export const MAX_RESPONSE_BYTE_BUDGET = 98304;
 
 export const MAX_SCANNABLE_FILE_BYTES = 1048576;
 export const BINARY_SNIFF_BYTES = 8192;
+export const MAX_GITIGNORE_FILE_BYTES = 262144;
 
 export const GIT_DIFF_TIMEOUT_MS = 5000;
+export const MAX_GIT_DIFF_UNTRACKED_FILES = 100;
+export const MAX_GIT_REF_LENGTH = 256;
+
+export const DEFAULT_OUTLINE_MAX_FILES = 30;
+export const MAX_OUTLINE_FILES = 100;
+export const MAX_OUTLINE_SYMBOLS_PER_FILE = 100;
+export const MAX_GLOB_PATTERN_LENGTH = 256;
 
 export const SECRET_DENYLIST_PATTERNS = [
   ".env",

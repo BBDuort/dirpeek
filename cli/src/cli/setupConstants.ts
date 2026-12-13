@@ -1,5 +1,6 @@
 export const RELAY_DIR_NAME = "relay";
 export const RELAY_WORKER_NAME = "dirpeek-relay";
+export const ENV_VAR_CLOUDFLARE_ACCOUNT_ID = "CLOUDFLARE_ACCOUNT_ID";
 export const WRANGLER_CONFIG_FILE_NAME = "wrangler.toml";
 export const PACKAGE_JSON_FILE_NAME = "package.json";
 export const WRANGLER_PACKAGE_JSON_SPECIFIER = "wrangler/package.json";
@@ -24,11 +25,25 @@ export const WORKERS_DEV_URL_PATTERN =
   /https:\/\/[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*\.workers\.dev(?:[/?#][^\s"'<>)\]]*)?/gi;
 export const URL_TRAILING_PUNCTUATION_PATTERN = /[.,;:\])]+$/;
 export const WORKERS_DEV_HOST_SUFFIX = ".workers.dev";
+export const WORKERS_DEV_DOMAIN_LABEL = "workers";
+export const WORKERS_DEV_TLD_LABEL = "dev";
+export const WORKERS_DEV_MANAGED_LABEL_COUNT = 4;
+export const WORKERS_DEV_WORKER_LABEL_INDEX = 0;
+export const WORKERS_DEV_SUBDOMAIN_LABEL_INDEX = 1;
+export const WORKERS_DEV_DOMAIN_LABEL_INDEX = 2;
+export const WORKERS_DEV_TLD_LABEL_INDEX = 3;
+export const HOSTNAME_LABEL_SEPARATOR = ".";
+export const SINGLE_ACCOUNT_COUNT = 1;
 export const HTTPS_PROTOCOL = "https:";
+export const VALID_WORKER_NAME_PATTERN = /^[a-z0-9][a-z0-9-]*$/i;
+export const CLOUDFLARE_ACCOUNT_ID_EXACT_PATTERN = /^[0-9a-f]{32}$/i;
+export const WRANGLER_WHOAMI_TABLE_COLUMN_SPLIT_PATTERN = /[│|]/;
+export const WRANGLER_WHOAMI_ACCOUNT_ID_LINE_PATTERN =
+  /\baccount\s+id\s*[:=]\s*([0-9a-f]{32})\b/gi;
 export const WRANGLER_NOT_AUTHENTICATED_PATTERN =
   /you are not authenticated|not logged in|please run `wrangler login`/i;
 export const WRANGLER_WORKER_NOT_FOUND_PATTERN =
-  /could not find|does not exist|not found|no script|10007/i;
+  /workers\.api\.error\.script_not_found|(?:"code"\s*:\s*10007\b|\b(?:code\s*[:=]\s*|error\s+)10007\b)|\b(?:worker|script)\b[^\r\n]*(?:\bnot found\b|\bdoes not exist\b)|\b(?:could not find|no)\s+(?:a\s+|the\s+)?(?:worker|script)\b/i;
 
 export const HTTP_METHOD_GET = "GET";
 export const HEALTH_OK_FIELD = "ok";
@@ -66,8 +81,22 @@ export const ERROR_MESSAGE_WRANGLER_UNAVAILABLE =
   "Cloudflare Wrangler is not installed or could not be resolved. Run \"npm install\" in the dirpeek workspace (or install wrangler) and retry \"dirpeek perma\".";
 export const ERROR_MESSAGE_CLOUDFLARE_LOGIN_FAILED =
   "Cloudflare login failed or was cancelled. Re-run \"dirpeek perma\" when ready to sign in.";
+export const ERROR_MESSAGE_CLOUDFLARE_RESET_LOGIN_FAILED =
+  "Cloudflare login failed or was cancelled. Re-run \"dirpeek perma reset\" when ready to sign in.";
+export const ERROR_MESSAGE_RESET_UNAUTHENTICATED_NON_INTERACTIVE =
+  "Cloudflare Wrangler is not authenticated and terminal is non-interactive. Authenticate with Cloudflare first (e.g. run \"npx wrangler login\" or set CLOUDFLARE_API_TOKEN) and retry \"dirpeek perma reset --yes\".";
+export const ERROR_MESSAGE_CLOUDFLARE_UPDATE_LOGIN_FAILED =
+  "Cloudflare login failed or was cancelled. Re-run \"dirpeek perma update\" when ready to sign in.";
+export const ERROR_MESSAGE_UPDATE_UNAUTHENTICATED_NON_INTERACTIVE =
+  "Cloudflare Wrangler is not authenticated and terminal is non-interactive. Authenticate with Cloudflare first (e.g. run \"npx wrangler login\" or set CLOUDFLARE_API_TOKEN) and retry \"dirpeek perma update\".";
+export const ERROR_MESSAGE_CLOUDFLARE_ROTATE_LOGIN_FAILED =
+  "Cloudflare login failed or was cancelled. Re-run \"dirpeek perma rotate\" when ready to sign in.";
+export const ERROR_MESSAGE_ROTATE_UNAUTHENTICATED_NON_INTERACTIVE =
+  "Cloudflare Wrangler is not authenticated and terminal is non-interactive. Authenticate with Cloudflare first (e.g. run \"npx wrangler login\" or set CLOUDFLARE_API_TOKEN) and retry \"dirpeek perma rotate --yes\".";
 export const ERROR_MESSAGE_RELAY_DEPLOY_FAILED =
   "Failed to deploy the dirpeek relay to Cloudflare Workers. Review the Wrangler output above and retry \"dirpeek perma\".";
+export const ERROR_MESSAGE_RELAY_UPDATE_FAILED =
+  "Failed to update the dirpeek relay on Cloudflare Workers. Review the Wrangler output above and retry \"dirpeek perma update\".";
 export const ERROR_MESSAGE_RELAY_DELETE_FAILED =
   "Failed to delete the remote Cloudflare Worker \"dirpeek-relay\".";
 export const ERROR_MESSAGE_DEPLOY_URL_NOT_FOUND =

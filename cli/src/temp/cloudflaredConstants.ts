@@ -66,3 +66,5 @@ export const ERROR_MESSAGE_CLOUDFLARED_STARTUP_TIMEOUT =
   "Timed out waiting for Cloudflare Quick Tunnel URL.";
 export const ERROR_MESSAGE_CLOUDFLARED_EARLY_EXIT =
   "cloudflared exited before a Quick Tunnel URL was assigned.";
+export const ERROR_MESSAGE_CLOUDFLARED_UPDATE_WITH_ENV_OVERRIDE =
+  "Cannot run \"dirpeek setup --update\" while DIRPEEK_CLOUDFLARED_PATH is set. \"--update\" only manages dirpeek's private binary; unset DIRPEEK_CLOUDFLARED_PATH first or update your custom binary manually.";

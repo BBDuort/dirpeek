@@ -10,11 +10,14 @@ import { ONE, POSIX_SEPARATOR, ZERO } from "../constants.js";
 import {
   ERROR_MESSAGE_EMPTY_RELAY_SECRET,
   ERROR_MESSAGE_INVALID_RELAY_URL,
+  ERROR_MESSAGE_RELAY_URL_CREDENTIALS_FORBIDDEN,
+  ERROR_MESSAGE_RELAY_URL_MCP_PATH_FORBIDDEN,
   ERROR_MESSAGE_RELAY_URL_QUERY_FORBIDDEN,
   PROTOCOL_HTTP,
   PROTOCOL_HTTPS,
   PROTOCOL_WS,
   PROTOCOL_WSS,
+  RELAY_MCP_PATH_SEGMENT,
 } from "./constants.js";
 
 function stripTrailingSlashes(pathname: string): string {
@@ -49,12 +52,22 @@ export function buildRelayWebSocketUrl(relayUrl: string): string {
     throw new Error(ERROR_MESSAGE_INVALID_RELAY_URL);
   }
 
+  if (parsed.username.length > ZERO || parsed.password.length > ZERO) {
+    throw new Error(ERROR_MESSAGE_RELAY_URL_CREDENTIALS_FORBIDDEN);
+  }
+
   if (parsed.search.length > ZERO) {
     throw new Error(ERROR_MESSAGE_RELAY_URL_QUERY_FORBIDDEN);
   }
 
   parsed.hash = "";
   const basePath = stripTrailingSlashes(parsed.pathname);
+  const pathSegments = basePath.split(POSIX_SEPARATOR);
+  for (const segment of pathSegments) {
+    if (segment.toLowerCase() === RELAY_MCP_PATH_SEGMENT) {
+      throw new Error(ERROR_MESSAGE_RELAY_URL_MCP_PATH_FORBIDDEN);
+    }
+  }
   parsed.pathname = basePath.endsWith(RELAY_ROUTE_WS)
     ? basePath
     : `${basePath}${RELAY_ROUTE_WS}`;

@@ -1,4 +1,3 @@
-import readline from "node:readline/promises";
 import { NEWLINE_CHAR, ZERO } from "../constants.js";
 import { buildRelayStickyMcpUrl } from "../relay/url.js";
 import { copyTextToClipboard } from "./clipboard.js";
@@ -9,9 +8,11 @@ import {
   saveStoredConfig,
 } from "./config.js";
 import {
+  CLI_EXIT_ERROR,
   ERROR_MESSAGE_EMPTY_RELAY_URL_INPUT,
   ERROR_MESSAGE_EMPTY_SECRET_INPUT,
   ERROR_MESSAGE_PERMA_NON_INTERACTIVE_UNCONFIGURED,
+  MESSAGE_PERMA_SETUP_CANCELLED,
   PERMA_SETUP_CHOICE_CREATE,
   PERMA_SETUP_CHOICE_EXISTING,
   PROMPT_EXISTING_SECRET,
@@ -24,6 +25,7 @@ import {
   redactSecretFromText,
 } from "./format.js";
 import { runLatchCommand } from "./latchCommand.js";
+import { createInteractivePrompt } from "./prompt.js";
 import type {
   CliIo,
   ClipboardCopier,
@@ -53,15 +55,12 @@ export interface RunPermaCommandParams {
 }
 
 type InteractiveSetupChoiceResult =
+  | { readonly mode: "cancelled" }
   | { readonly mode: "create" }
   | { readonly mode: "existing"; readonly relayUrl: string; readonly secret: string };
 
 function writeLine(stream: NodeJS.WritableStream, line: string): void {
   stream.write(`${line}${NEWLINE_CHAR}`);
-}
-
-function isTtyStream(stream: NodeJS.ReadableStream): boolean {
-  return Boolean((stream as NodeJS.ReadStream).isTTY);
 }
 
 async function promptForPermaSetupChoice(
@@ -78,21 +77,14 @@ async function promptForPermaSetupChoice(
     `  ${PERMA_SETUP_CHOICE_EXISTING}. Connect an existing relay`,
   );
 
-  const promptInterface = readline.createInterface({
-    input: io.stdin,
-    output: io.stdout,
-    terminal: isTtyStream(io.stdin),
-  });
-  const lineIterator = promptInterface[Symbol.asyncIterator]();
-
-  const askQuestion = async (promptText: string): Promise<string> => {
-    io.stdout.write(promptText);
-    const next = await lineIterator.next();
-    return next.done ? "" : next.value;
-  };
+  const prompt = createInteractivePrompt(io);
 
   try {
-    const rawChoice = (await askQuestion(PROMPT_PERMA_SETUP_CHOICE)).trim();
+    const choicePrompt = await prompt.ask(PROMPT_PERMA_SETUP_CHOICE);
+    if (choicePrompt.cancelled) {
+      return { mode: "cancelled" };
+    }
+    const rawChoice = choicePrompt.value.trim();
     const choice =
       rawChoice.length === ZERO ? PERMA_SETUP_CHOICE_CREATE : rawChoice;
 
@@ -101,12 +93,20 @@ async function promptForPermaSetupChoice(
     }
 
     if (choice === PERMA_SETUP_CHOICE_EXISTING) {
-      const relayUrl = (await askQuestion(PROMPT_RELAY_URL)).trim();
+      const relayUrlPrompt = await prompt.ask(PROMPT_RELAY_URL);
+      if (relayUrlPrompt.cancelled) {
+        return { mode: "cancelled" };
+      }
+      const relayUrl = relayUrlPrompt.value.trim();
       if (relayUrl.length === ZERO) {
         throw new CliUsageError(ERROR_MESSAGE_EMPTY_RELAY_URL_INPUT);
       }
 
-      const secret = (await askQuestion(PROMPT_EXISTING_SECRET)).trim();
+      const secretPrompt = await prompt.ask(PROMPT_EXISTING_SECRET);
+      if (secretPrompt.cancelled) {
+        return { mode: "cancelled" };
+      }
+      const secret = secretPrompt.value.trim();
       if (secret.length === ZERO) {
         throw new CliUsageError(ERROR_MESSAGE_EMPTY_SECRET_INPUT);
       }
@@ -118,7 +118,7 @@ async function promptForPermaSetupChoice(
       `Invalid choice "${choice}". Enter ${PERMA_SETUP_CHOICE_CREATE} or ${PERMA_SETUP_CHOICE_EXISTING}.`,
     );
   } finally {
-    promptInterface.close();
+    prompt.close();
   }
 }
 
@@ -151,6 +151,9 @@ export async function runPermaCommand(
       ...(params.createRelayClient !== undefined
         ? { createRelayClient: params.createRelayClient }
         : {}),
+      ...(params.copyToClipboard !== undefined
+        ? { copyToClipboard: params.copyToClipboard }
+        : {}),
     });
 
   if (existingConfig !== null) {
@@ -162,6 +165,11 @@ export async function runPermaCommand(
   }
 
   const selection = await promptForPermaSetupChoice(params.io);
+
+  if (selection.mode === "cancelled") {
+    writeLine(params.io.stderr, MESSAGE_PERMA_SETUP_CANCELLED);
+    return CLI_EXIT_ERROR;
+  }
 
   if (selection.mode === "create") {
     await runCloudflareSetup({

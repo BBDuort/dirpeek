@@ -1,20 +1,30 @@
 import fs from "node:fs/promises";
-import readline from "node:readline/promises";
 import { NEWLINE_CHAR, ZERO } from "../constants.js";
-import { resolveConfigFilePath } from "./config.js";
+import { ensureWranglerAuthenticated } from "./cloudflareAuth.js";
 import {
+  verifyManagedRelayTarget,
+  verifyWranglerAccountMatch,
+} from "./cloudflareTarget.js";
+import {
+  resolveConfigFilePath,
+  resolveOptionalEffectiveConfig,
+} from "./config.js";
+import {
+  CLI_EXIT_ERROR,
   CLI_EXIT_OK,
-  CONFIRM_YES_LONG,
-  CONFIRM_YES_SHORT,
   ERROR_MESSAGE_PERMA_RESET_NON_INTERACTIVE,
   FILE_NOT_FOUND_CODE,
   PROMPT_PERMA_RESET_CONFIRM,
+  SUBCOMMAND_RESET,
 } from "./constants.js";
 import { CliConfigError, CliUsageError } from "./errors.js";
 import { formatPermaResetSummary } from "./format.js";
+import { promptYesNoConfirmation } from "./prompt.js";
 import { resolveRelayDirectory } from "./relayLocator.js";
 import {
+  ERROR_MESSAGE_CLOUDFLARE_RESET_LOGIN_FAILED,
   ERROR_MESSAGE_RELAY_DELETE_FAILED,
+  ERROR_MESSAGE_RESET_UNAUTHENTICATED_NON_INTERACTIVE,
   RELAY_WORKER_NAME,
   WRANGLER_FLAG_FORCE,
   WRANGLER_FLAG_NAME,
@@ -46,28 +56,6 @@ function writeLine(stream: NodeJS.WritableStream, line: string): void {
   stream.write(`${line}${NEWLINE_CHAR}`);
 }
 
-function isTtyStream(stream: NodeJS.ReadableStream): boolean {
-  return Boolean((stream as NodeJS.ReadStream).isTTY);
-}
-
-async function promptResetConfirmation(io: CliIo): Promise<boolean> {
-  const promptInterface = readline.createInterface({
-    input: io.stdin,
-    output: io.stdout,
-    terminal: isTtyStream(io.stdin),
-  });
-  const lineIterator = promptInterface[Symbol.asyncIterator]();
-
-  try {
-    io.stdout.write(PROMPT_PERMA_RESET_CONFIRM);
-    const next = await lineIterator.next();
-    const answer = (next.done ? "" : next.value).trim().toLowerCase();
-    return answer === CONFIRM_YES_SHORT || answer === CONFIRM_YES_LONG;
-  } finally {
-    promptInterface.close();
-  }
-}
-
 async function removeLocalConfigFile(
   configPath: string,
 ): Promise<"removed" | "already_absent"> {
@@ -86,28 +74,72 @@ async function removeLocalConfigFile(
 export async function runPermaResetCommand(
   params: RunPermaResetCommandParams,
 ): Promise<number> {
+  const existingConfig = await resolveOptionalEffectiveConfig({
+    env: params.env,
+    platform: params.platform,
+    homeDir: params.homeDir,
+  });
+  if (existingConfig !== null) {
+    verifyManagedRelayTarget(existingConfig, SUBCOMMAND_RESET);
+  }
+
   if (!params.command.yes) {
-    let confirmed: boolean;
     if (params.confirmReset !== undefined) {
-      confirmed = await params.confirmReset();
+      const confirmed = await params.confirmReset();
+      if (!confirmed) {
+        writeLine(
+          params.io.stdout,
+          "Reset cancelled. No remote Worker or local files were modified.",
+        );
+        return CLI_EXIT_OK;
+      }
     } else {
       if (!params.io.isInteractive) {
         throw new CliUsageError(ERROR_MESSAGE_PERMA_RESET_NON_INTERACTIVE);
       }
-      confirmed = await promptResetConfirmation(params.io);
-    }
-
-    if (!confirmed) {
-      writeLine(
-        params.io.stdout,
-        "Reset cancelled. No remote Worker or local files were modified.",
+      const confirmation = await promptYesNoConfirmation(
+        params.io,
+        PROMPT_PERMA_RESET_CONFIRM,
       );
-      return CLI_EXIT_OK;
+      if (confirmation === "cancelled") {
+        writeLine(
+          params.io.stderr,
+          "Reset cancelled. No remote Worker or local files were modified.",
+        );
+        return CLI_EXIT_ERROR;
+      }
+      if (confirmation !== "yes") {
+        writeLine(
+          params.io.stdout,
+          "Reset cancelled. No remote Worker or local files were modified.",
+        );
+        return CLI_EXIT_OK;
+      }
     }
   }
 
   const runWrangler = params.runWrangler ?? createDefaultWranglerRunner();
   const relayDir = await resolveRelayDirectory({ env: params.env });
+
+  const authInfo = await ensureWranglerAuthenticated({
+    runWrangler,
+    relayDir,
+    env: params.env,
+    io: params.io,
+    nonInteractiveErrorMessage: ERROR_MESSAGE_RESET_UNAUTHENTICATED_NON_INTERACTIVE,
+    loginFailedErrorMessage: ERROR_MESSAGE_CLOUDFLARE_RESET_LOGIN_FAILED,
+    verifyAccountAfterLogin: existingConfig?.accountId !== undefined,
+  });
+  if (existingConfig !== null) {
+    verifyWranglerAccountMatch({
+      ...(existingConfig.accountId !== undefined
+        ? { expectedAccountId: existingConfig.accountId }
+        : {}),
+      reportedAccountIds: authInfo.accountIds,
+      env: params.env,
+      actionLabel: SUBCOMMAND_RESET,
+    });
+  }
 
   writeLine(
     params.io.stdout,

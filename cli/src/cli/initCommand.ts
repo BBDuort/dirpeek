@@ -1,4 +1,3 @@
-import readline from "node:readline/promises";
 import { NEWLINE_CHAR, ZERO } from "../constants.js";
 import {
   generateRelaySecret,
@@ -6,14 +5,17 @@ import {
   saveStoredConfig,
 } from "./config.js";
 import {
+  CLI_EXIT_ERROR,
   CLI_EXIT_OK,
   ERROR_MESSAGE_EMPTY_RELAY_URL_INPUT,
   ERROR_MESSAGE_NON_INTERACTIVE_INIT_ARGS,
+  MESSAGE_INIT_CANCELLED,
   PROMPT_RELAY_URL,
   PROMPT_SECRET,
 } from "./constants.js";
 import { CliUsageError } from "./errors.js";
 import { formatInitSummary } from "./format.js";
+import { createInteractivePrompt } from "./prompt.js";
 import type { CliIo, InitCommandOptions } from "./types.js";
 
 export interface RunInitCommandParams {
@@ -22,10 +24,6 @@ export interface RunInitCommandParams {
   readonly platform: NodeJS.Platform;
   readonly homeDir: string;
   readonly io: CliIo;
-}
-
-function isTtyStream(stream: NodeJS.ReadableStream): boolean {
-  return Boolean((stream as NodeJS.ReadStream).isTTY);
 }
 
 export async function runInitCommand(
@@ -44,22 +42,16 @@ export async function runInitCommand(
       throw new CliUsageError(ERROR_MESSAGE_NON_INTERACTIVE_INIT_ARGS);
     }
 
-    const promptInterface = readline.createInterface({
-      input: params.io.stdin,
-      output: params.io.stdout,
-      terminal: isTtyStream(params.io.stdin),
-    });
-    const lineIterator = promptInterface[Symbol.asyncIterator]();
-
-    const askQuestion = async (promptText: string): Promise<string> => {
-      params.io.stdout.write(promptText);
-      const next = await lineIterator.next();
-      return next.done ? "" : next.value;
-    };
+    const prompt = createInteractivePrompt(params.io);
 
     try {
       if (needsRelayUrl) {
-        const answer = (await askQuestion(PROMPT_RELAY_URL)).trim();
+        const answerResult = await prompt.ask(PROMPT_RELAY_URL);
+        if (answerResult.cancelled) {
+          params.io.stderr.write(`${MESSAGE_INIT_CANCELLED}${NEWLINE_CHAR}`);
+          return CLI_EXIT_ERROR;
+        }
+        const answer = answerResult.value.trim();
         if (answer.length === ZERO) {
           throw new CliUsageError(ERROR_MESSAGE_EMPTY_RELAY_URL_INPUT);
         }
@@ -67,7 +59,12 @@ export async function runInitCommand(
       }
 
       if (needsSecret) {
-        const answer = (await askQuestion(PROMPT_SECRET)).trim();
+        const answerResult = await prompt.ask(PROMPT_SECRET);
+        if (answerResult.cancelled) {
+          params.io.stderr.write(`${MESSAGE_INIT_CANCELLED}${NEWLINE_CHAR}`);
+          return CLI_EXIT_ERROR;
+        }
+        const answer = answerResult.value.trim();
         if (answer.length === ZERO) {
           secret = generateRelaySecret();
           generatedSecret = true;
@@ -76,7 +73,7 @@ export async function runInitCommand(
         }
       }
     } finally {
-      promptInterface.close();
+      prompt.close();
     }
   }
 

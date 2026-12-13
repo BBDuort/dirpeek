@@ -1,24 +1,30 @@
 import {
   ALLOWED_TOOL_NAMES,
+  DEFAULT_OUTLINE_MAX_FILES,
   DEFAULT_READ_LINES_LIMIT,
   DEFAULT_RESPONSE_BYTE_BUDGET,
   DEFAULT_SEARCH_CONTEXT_LINES,
   DEFAULT_SEARCH_MAX_HITS,
   DEFAULT_TREE_DEPTH,
   DEFAULT_TREE_ENTRIES,
+  MAX_GLOB_PATTERN_LENGTH,
   MAX_LINES_PER_FILE,
+  MAX_OUTLINE_FILES,
   MAX_READ_BATCH_ITEMS,
   MAX_RESPONSE_BYTE_BUDGET,
   MAX_SEARCH_CONTEXT_LINES,
   MAX_SEARCH_HITS,
+  MAX_SEARCH_PATTERN_LENGTH,
   MAX_TREE_DEPTH,
   MAX_TREE_ENTRIES,
   TOOL_GIT_DIFF,
+  TOOL_OUTLINE,
   TOOL_READ_LINES,
   TOOL_SEARCH,
   TOOL_TREE,
   type GitDiffToolInput,
   type McpToolDefinition,
+  type OutlineToolInput,
   type ReadLinesItemInput,
   type ReadLinesToolInput,
   type SearchMode,
@@ -29,6 +35,7 @@ import {
 import {
   FIRST_LINE_NUMBER,
   MIN_GIT_DIFF_BYTES,
+  MIN_OUTLINE_FILES,
   MIN_READ_BATCH_ITEMS,
   MIN_SEARCH_CONTEXT_LINES,
   MIN_SEARCH_HITS,
@@ -37,6 +44,8 @@ import {
   ONE,
 } from "../constants.js";
 import { InvalidParamsError } from "../errors.js";
+import { validateGitBaseRefSyntax } from "../tools/gitRunner.js";
+import { validateGlobPattern } from "../tools/glob.js";
 
 export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   {
@@ -64,6 +73,18 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
           minimum: MIN_TREE_ENTRIES,
           maximum: MAX_TREE_ENTRIES,
         },
+        includeStats: {
+          type: "boolean",
+          description:
+            "When true, annotate file lines with byte size and 1-based line counts for allowed non-binary files.",
+          default: false,
+        },
+        includeGit: {
+          type: "boolean",
+          description:
+            "When true, include a fenced Git summary (branch, head, status entries, diff stat, recent commits, and explicit unavailable/incomplete flags if a Git subcommand fails).",
+          default: false,
+        },
       },
       additionalProperties: false,
     },
@@ -71,7 +92,7 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   {
     name: TOOL_SEARCH,
     description:
-      "Search allowed non-binary text files in literal or regex mode with 1-based line numbers and bounded context.",
+      "Search allowed non-binary text files in literal or regex mode, returning file-grouped merged non-overlapping context hunks (or compact per-file summaries when filesOnly is true) with 1-based line numbers and bounded line previews.",
     inputSchema: {
       type: "object",
       properties: {
@@ -79,6 +100,7 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
           type: "string",
           description: "Non-empty literal substring or regular expression to match per line.",
           minLength: ONE,
+          maxLength: MAX_SEARCH_PATTERN_LENGTH,
         },
         mode: {
           type: "string",
@@ -90,6 +112,19 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
           type: "string",
           description: "Optional relative file or directory path to scope the search.",
         },
+        glob: {
+          type: "string",
+          description:
+            "Optional POSIX glob filter (e.g. \"*.ts\", \"src/**/*.py\", \"*.{ts,tsx}\") restricting which allowed files are scanned.",
+          minLength: ONE,
+          maxLength: MAX_GLOB_PATTERN_LENGTH,
+        },
+        filesOnly: {
+          type: "boolean",
+          description:
+            "When true, return compact per-file match summaries (matchCount, firstLineNumber) instead of individual line hits.",
+          default: false,
+        },
         contextLines: {
           type: "integer",
           description: "Number of lines of context before and after each match.",
@@ -99,7 +134,8 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
         },
         maxHits: {
           type: "integer",
-          description: "Maximum number of matching lines to return.",
+          description:
+            "Maximum number of matching lines to return (or maximum matching file summaries when filesOnly is true).",
           default: DEFAULT_SEARCH_MAX_HITS,
           minimum: MIN_SEARCH_HITS,
           maximum: MAX_SEARCH_HITS,
@@ -112,7 +148,7 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   {
     name: TOOL_READ_LINES,
     description:
-      "Read bounded 1-based inclusive line ranges from up to 8 allowed non-binary files in a single batch.",
+      "Read bounded 1-based inclusive line ranges from up to 8 allowed non-binary files in a single batch, returning clipped UTF-8-safe previews with continuation metadata for oversized lines.",
     inputSchema: {
       type: "object",
       properties: {
@@ -153,7 +189,7 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   {
     name: TOOL_GIT_DIFF,
     description:
-      "Return a read-only unified diff of unstaged or staged changes, scrubbed of secrets and ignored files.",
+      "Return a read-only unified diff or stat summary of working-tree, staged, or historical changes, scrubbed of secrets and ignored files.",
     inputSchema: {
       type: "object",
       properties: {
@@ -162,9 +198,22 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
           description: "When true, inspect staged changes instead of working tree changes.",
           default: false,
         },
+        baseRef: {
+          type: "string",
+          description:
+            "Optional Git commit, branch, or tag reference to diff against (cannot be combined with staged=true).",
+          minLength: ONE,
+        },
+        statOnly: {
+          type: "boolean",
+          description:
+            "When true, return a fenced diff stat summary instead of unified diff patches.",
+          default: false,
+        },
         paths: {
           type: "array",
-          description: "Optional relative workspace paths to restrict the diff.",
+          description:
+            "Optional relative workspace paths (matched literally; may target deleted or renamed source paths) to restrict the diff.",
           items: {
             type: "string",
             minLength: ONE,
@@ -176,6 +225,35 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
           default: DEFAULT_RESPONSE_BYTE_BUDGET,
           minimum: MIN_GIT_DIFF_BYTES,
           maximum: MAX_RESPONSE_BYTE_BUDGET,
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: TOOL_OUTLINE,
+    description:
+      "Extract compact structural code symbols (functions, classes, methods, types, interfaces, structs, enums, traits, impls, namespaces) with 1-based line numbers and zero bodies across supported languages.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        subpath: {
+          type: "string",
+          description: "Optional relative POSIX file or directory path within the workspace.",
+        },
+        glob: {
+          type: "string",
+          description:
+            "Optional POSIX glob filter (e.g. \"*.ts\", \"src/**/*.rs\", \"*.{c,h}\") restricting which allowed files are outlined.",
+          minLength: ONE,
+          maxLength: MAX_GLOB_PATTERN_LENGTH,
+        },
+        maxFiles: {
+          type: "integer",
+          description: "Maximum number of supported files to include in the outline.",
+          default: DEFAULT_OUTLINE_MAX_FILES,
+          minimum: MIN_OUTLINE_FILES,
+          maximum: MAX_OUTLINE_FILES,
         },
       },
       additionalProperties: false,
@@ -226,6 +304,21 @@ function readRequiredNonEmptyString(
   return value;
 }
 
+function readOptionalBoolean(
+  record: Record<string, unknown>,
+  key: string,
+  context: string,
+): boolean | undefined {
+  const value = record[key];
+  if (value === undefined) {
+    return undefined;
+  }
+  if (typeof value !== "boolean") {
+    throw new InvalidParamsError(`"${key}" in ${context} must be a boolean`);
+  }
+  return value;
+}
+
 function readOptionalBoundedInteger(
   record: Record<string, unknown>,
   key: string,
@@ -249,11 +342,26 @@ function readOptionalBoundedInteger(
   return value;
 }
 
-const TREE_KEYS = new Set(["subpath", "depth", "maxEntries"]);
-const SEARCH_KEYS = new Set(["pattern", "mode", "subpath", "contextLines", "maxHits"]);
+const TREE_KEYS = new Set([
+  "subpath",
+  "depth",
+  "maxEntries",
+  "includeStats",
+  "includeGit",
+]);
+const SEARCH_KEYS = new Set([
+  "pattern",
+  "mode",
+  "subpath",
+  "glob",
+  "filesOnly",
+  "contextLines",
+  "maxHits",
+]);
 const READ_LINES_KEYS = new Set(["items"]);
 const READ_LINES_ITEM_KEYS = new Set(["path", "startLine", "endLine"]);
-const GIT_DIFF_KEYS = new Set(["staged", "paths", "maxBytes"]);
+const GIT_DIFF_KEYS = new Set(["staged", "baseRef", "statOnly", "paths", "maxBytes"]);
+const OUTLINE_KEYS = new Set(["subpath", "glob", "maxFiles"]);
 const ALLOWED_TOOL_NAME_SET: ReadonlySet<string> = new Set(ALLOWED_TOOL_NAMES);
 
 export function assertValidToolName(name: unknown): ToolName {
@@ -286,10 +394,14 @@ export function validateTreeInput(rawArgs: unknown): TreeToolInput {
     MAX_TREE_ENTRIES,
     TOOL_TREE,
   );
+  const includeStats = readOptionalBoolean(rawArgs, "includeStats", TOOL_TREE);
+  const includeGit = readOptionalBoolean(rawArgs, "includeGit", TOOL_TREE);
   return {
     ...(subpath !== undefined ? { subpath } : {}),
     ...(depth !== undefined ? { depth } : {}),
     ...(maxEntries !== undefined ? { maxEntries } : {}),
+    ...(includeStats !== undefined ? { includeStats } : {}),
+    ...(includeGit !== undefined ? { includeGit } : {}),
   };
 }
 
@@ -299,6 +411,11 @@ export function validateSearchInput(rawArgs: unknown): SearchToolInput {
   }
   assertAllowedKeys(rawArgs, SEARCH_KEYS, TOOL_SEARCH);
   const pattern = readRequiredNonEmptyString(rawArgs, "pattern", TOOL_SEARCH);
+  if (pattern.length > MAX_SEARCH_PATTERN_LENGTH) {
+    throw new InvalidParamsError(
+      `"pattern" in ${TOOL_SEARCH} exceeds maximum length of ${MAX_SEARCH_PATTERN_LENGTH} characters`,
+    );
+  }
 
   let mode: SearchMode | undefined;
   if (rawArgs["mode"] !== undefined) {
@@ -309,6 +426,11 @@ export function validateSearchInput(rawArgs: unknown): SearchToolInput {
   }
 
   const subpath = readOptionalString(rawArgs, "subpath", TOOL_SEARCH);
+  const glob = readOptionalString(rawArgs, "glob", TOOL_SEARCH);
+  if (glob !== undefined) {
+    validateGlobPattern(glob);
+  }
+  const filesOnly = readOptionalBoolean(rawArgs, "filesOnly", TOOL_SEARCH);
   const contextLines = readOptionalBoundedInteger(
     rawArgs,
     "contextLines",
@@ -328,6 +450,8 @@ export function validateSearchInput(rawArgs: unknown): SearchToolInput {
     pattern,
     ...(mode !== undefined ? { mode } : {}),
     ...(subpath !== undefined ? { subpath } : {}),
+    ...(glob !== undefined ? { glob } : {}),
+    ...(filesOnly !== undefined ? { filesOnly } : {}),
     ...(contextLines !== undefined ? { contextLines } : {}),
     ...(maxHits !== undefined ? { maxHits } : {}),
   };
@@ -394,12 +518,17 @@ export function validateGitDiffInput(rawArgs: unknown): GitDiffToolInput {
   }
   assertAllowedKeys(rawArgs, GIT_DIFF_KEYS, TOOL_GIT_DIFF);
 
-  let staged: boolean | undefined;
-  if (rawArgs["staged"] !== undefined) {
-    if (typeof rawArgs["staged"] !== "boolean") {
-      throw new InvalidParamsError(`"staged" in ${TOOL_GIT_DIFF} must be a boolean`);
-    }
-    staged = rawArgs["staged"];
+  const staged = readOptionalBoolean(rawArgs, "staged", TOOL_GIT_DIFF);
+  const baseRef = readOptionalString(rawArgs, "baseRef", TOOL_GIT_DIFF);
+  const statOnly = readOptionalBoolean(rawArgs, "statOnly", TOOL_GIT_DIFF);
+
+  if (staged === true && baseRef !== undefined) {
+    throw new InvalidParamsError(
+      `Cannot combine "staged"=true with "baseRef" in ${TOOL_GIT_DIFF}`,
+    );
+  }
+  if (baseRef !== undefined) {
+    validateGitBaseRefSyntax(baseRef);
   }
 
   let paths: string[] | undefined;
@@ -428,7 +557,38 @@ export function validateGitDiffInput(rawArgs: unknown): GitDiffToolInput {
 
   return {
     ...(staged !== undefined ? { staged } : {}),
+    ...(baseRef !== undefined ? { baseRef } : {}),
+    ...(statOnly !== undefined ? { statOnly } : {}),
     ...(paths !== undefined ? { paths } : {}),
     ...(maxBytes !== undefined ? { maxBytes } : {}),
+  };
+}
+
+export function validateOutlineInput(rawArgs: unknown): OutlineToolInput {
+  if (rawArgs === undefined) {
+    return {};
+  }
+  if (!isPlainRecord(rawArgs)) {
+    throw new InvalidParamsError("outline arguments must be an object");
+  }
+  assertAllowedKeys(rawArgs, OUTLINE_KEYS, TOOL_OUTLINE);
+
+  const subpath = readOptionalString(rawArgs, "subpath", TOOL_OUTLINE);
+  const glob = readOptionalString(rawArgs, "glob", TOOL_OUTLINE);
+  if (glob !== undefined) {
+    validateGlobPattern(glob);
+  }
+  const maxFiles = readOptionalBoundedInteger(
+    rawArgs,
+    "maxFiles",
+    MIN_OUTLINE_FILES,
+    MAX_OUTLINE_FILES,
+    TOOL_OUTLINE,
+  );
+
+  return {
+    ...(subpath !== undefined ? { subpath } : {}),
+    ...(glob !== undefined ? { glob } : {}),
+    ...(maxFiles !== undefined ? { maxFiles } : {}),
   };
 }

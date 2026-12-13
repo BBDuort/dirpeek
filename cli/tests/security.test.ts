@@ -1,7 +1,14 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import {
+  BINARY_SNIFF_BYTES,
+  MAX_GITIGNORE_FILE_BYTES,
+} from "@dirpeek/shared";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ONE, ZERO } from "../src/constants.js";
 import { SecurityFenceError } from "../src/errors.js";
+import { isBinaryBuffer } from "../src/security/binaryGuard.js";
+import { createIgnoreFilter } from "../src/security/ignoreFilter.js";
 import { createWorkspaceFence } from "../src/security/workspaceFence.js";
 import {
   createDirEscapeLink,
@@ -11,6 +18,13 @@ import {
 } from "./helpers.js";
 
 const workspaces: TempWorkspace[] = [];
+const FOUR_BYTE_EMOJI = "🚀";
+const FOUR_BYTE_EMOJI_LENGTH = 4;
+const SPLIT_EMOJI_LEADING_BYTES = 2;
+const EXTRA_ASCII_TAIL_BYTES = 16;
+const OVERSIZED_GITIGNORE_EXTRA_BYTES = 16;
+const TRUNCATED_UTF8_LEAD_BYTE = 0xf0;
+const TRUNCATED_UTF8_CONT_BYTE = 0x9f;
 
 afterEach(async () => {
   while (workspaces.length > 0) {
@@ -263,5 +277,97 @@ describe("security fence", () => {
     expect(finalRootNames).toContain("notes.txt");
     expect(finalRootNames).toContain("temp.tmp");
     expect(finalRootNames).not.toContain(".env");
+  });
+
+  it("rejects symlinked, parent-escaped, and oversized .gitignore files without following them", async () => {
+    const ws = await makeWorkspace();
+    await writeWorkspaceFile(ws.outsideRoot, ".gitignore", "outside-rule.txt\n");
+    await writeWorkspaceFile(ws.root, "outside-rule.txt", "visible\n");
+
+    const escapedDir = path.join(ws.root, "escaped-sub");
+    await createDirEscapeLink(ws.outsideRoot, escapedDir);
+
+    const canonicalRoot = await fs.realpath(ws.root);
+    const ignoreFilter = createIgnoreFilter(canonicalRoot);
+    expect(await ignoreFilter.isIgnored("escaped-sub/outside-rule.txt", false)).toBe(
+      false,
+    );
+
+    const rootGitignorePath = path.join(canonicalRoot, ".gitignore");
+    await writeWorkspaceFile(ws.root, ".gitignore", "outside-rule.txt\n");
+    const originalLstat = fs.lstat.bind(fs);
+    const lstatSpy = vi.spyOn(fs, "lstat").mockImplementation((async (
+      targetPath: Parameters<typeof fs.lstat>[0],
+      options?: Parameters<typeof fs.lstat>[1],
+    ) => {
+      const actual = await originalLstat(targetPath, options);
+      if (String(targetPath) === rootGitignorePath) {
+        return Object.assign(Object.create(Object.getPrototypeOf(actual)), actual, {
+          isSymbolicLink: () => true,
+          isFile: () => false,
+        });
+      }
+      return actual;
+    }) as typeof fs.lstat);
+    try {
+      const symlinkFilter = createIgnoreFilter(canonicalRoot);
+      expect(await symlinkFilter.isIgnored("outside-rule.txt", false)).toBe(false);
+    } finally {
+      lstatSpy.mockRestore();
+    }
+
+    const oversizedLines = "ignored-line.txt\n".repeat(
+      Math.ceil((MAX_GITIGNORE_FILE_BYTES + OVERSIZED_GITIGNORE_EXTRA_BYTES) / "ignored-line.txt\n".length),
+    );
+    await writeWorkspaceFile(ws.root, ".gitignore", oversizedLines);
+    const oversizedFilter = createIgnoreFilter(canonicalRoot);
+    expect(await oversizedFilter.isIgnored("ignored-line.txt", false)).toBe(false);
+  });
+
+  it("accepts valid 4-byte UTF-8 emoji ending at or split across byte 8192 while rejecting genuinely invalid UTF-8", async () => {
+    const ws = await makeWorkspace();
+    const fence = await createWorkspaceFence(ws.root);
+
+    const exactBoundaryText = `${"a".repeat(BINARY_SNIFF_BYTES - FOUR_BYTE_EMOJI_LENGTH)}${FOUR_BYTE_EMOJI}`;
+    const exactBoundaryBuf = Buffer.from(exactBoundaryText, "utf8");
+    expect(exactBoundaryBuf.byteLength).toBe(BINARY_SNIFF_BYTES);
+    expect(isBinaryBuffer(exactBoundaryBuf, false)).toBe(false);
+    await writeWorkspaceFile(ws.root, "exact-8192-emoji.txt", exactBoundaryBuf);
+    await expect(
+      fence.assertReadableTextFile("exact-8192-emoji.txt"),
+    ).resolves.toMatchObject({ relativePath: "exact-8192-emoji.txt" });
+
+    const endingAt8192LargerBuf = Buffer.from(
+      `${exactBoundaryText}${"b".repeat(EXTRA_ASCII_TAIL_BYTES)}`,
+      "utf8",
+    );
+    expect(isBinaryBuffer(endingAt8192LargerBuf)).toBe(false);
+    await writeWorkspaceFile(ws.root, "ending-at-8192-larger.txt", endingAt8192LargerBuf);
+    await expect(
+      fence.assertReadableTextFile("ending-at-8192-larger.txt"),
+    ).resolves.toMatchObject({ relativePath: "ending-at-8192-larger.txt" });
+
+    const splitAcross8192Buf = Buffer.from(
+      `${"a".repeat(BINARY_SNIFF_BYTES - SPLIT_EMOJI_LEADING_BYTES)}${FOUR_BYTE_EMOJI}${"c".repeat(EXTRA_ASCII_TAIL_BYTES)}`,
+      "utf8",
+    );
+    expect(isBinaryBuffer(splitAcross8192Buf)).toBe(false);
+    await writeWorkspaceFile(ws.root, "split-8192-emoji.txt", splitAcross8192Buf);
+    await expect(
+      fence.assertReadableTextFile("split-8192-emoji.txt"),
+    ).resolves.toMatchObject({ relativePath: "split-8192-emoji.txt" });
+
+    const invalidTailBuf = Buffer.alloc(BINARY_SNIFF_BYTES, "a".charCodeAt(ZERO));
+    invalidTailBuf[BINARY_SNIFF_BYTES - SPLIT_EMOJI_LEADING_BYTES] =
+      TRUNCATED_UTF8_LEAD_BYTE;
+    invalidTailBuf[BINARY_SNIFF_BYTES - ONE] = TRUNCATED_UTF8_CONT_BYTE;
+    expect(isBinaryBuffer(invalidTailBuf, false)).toBe(true);
+    await writeWorkspaceFile(ws.root, "truncated-eof.txt", invalidTailBuf);
+    await expect(
+      fence.assertReadableTextFile("truncated-eof.txt"),
+    ).rejects.toMatchObject({
+      name: "SecurityFenceError",
+      code: "BINARY_FILE",
+    });
   });
 });

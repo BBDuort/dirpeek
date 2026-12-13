@@ -27,6 +27,7 @@ export interface AllowedDirectoryEntry {
   canonicalPath: string;
   isDirectory: boolean;
   isFile: boolean;
+  sizeBytes: number;
 }
 
 export interface WorkspaceFence {
@@ -144,6 +145,7 @@ export async function createWorkspaceFence(workspaceRoot: string): Promise<Works
       let canonicalEntryPath: string;
       let isDirectory: boolean;
       let isFile: boolean;
+      let sizeBytes: number;
 
       try {
         canonicalEntryPath = await fs.realpath(candidatePath);
@@ -157,6 +159,7 @@ export async function createWorkspaceFence(workspaceRoot: string): Promise<Works
         const entryStat = await fs.stat(canonicalEntryPath);
         isDirectory = entryStat.isDirectory();
         isFile = entryStat.isFile();
+        sizeBytes = entryStat.size;
         if (!isDirectory && !isFile) {
           continue;
         }
@@ -176,6 +179,7 @@ export async function createWorkspaceFence(workspaceRoot: string): Promise<Works
         canonicalPath: canonicalEntryPath,
         isDirectory,
         isFile,
+        sizeBytes,
       });
     }
 

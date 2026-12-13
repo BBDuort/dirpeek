@@ -1,12 +1,14 @@
 import {
   CORS_ALLOW_ORIGIN_ALL,
   HEADER_ACCESS_CONTROL_ALLOW_ORIGIN,
+  HEADER_CONTENT_TYPE,
   HTTP_STATUS_ACCEPTED,
   HTTP_STATUS_BAD_REQUEST,
   HTTP_STATUS_GATEWAY_TIMEOUT,
   HTTP_STATUS_OK,
   HTTP_STATUS_PAYLOAD_TOO_LARGE,
   HTTP_STATUS_SERVICE_UNAVAILABLE,
+  HTTP_STATUS_UNSUPPORTED_MEDIA_TYPE,
   INTERNAL_ERROR,
   INVALID_REQUEST,
   JSON_RPC_VERSION,
@@ -385,5 +387,29 @@ describe("Streamable HTTP MCP bridge", () => {
       },
     });
     expect(vi.getTimerCount()).toBe(ZERO);
+  });
+
+  it("returns 415 Unsupported Media Type on non-JSON Content-Type headers", async () => {
+    const harness = createRelayHarness();
+
+    const plainTextResp = await harness.sendMcp(
+      { jsonrpc: JSON_RPC_VERSION, id: FIRST_RPC_ID, method: MCP_METHOD_PING },
+      { headers: { [HEADER_CONTENT_TYPE]: "text/plain" } },
+    );
+    expect(plainTextResp.status).toBe(HTTP_STATUS_UNSUPPORTED_MEDIA_TYPE);
+    assertSecurityHeaders(plainTextResp);
+    expect(plainTextResp.headers.get(HEADER_ACCESS_CONTROL_ALLOW_ORIGIN)).toBe(
+      CORS_ALLOW_ORIGIN_ALL,
+    );
+    const plainBody = (await plainTextResp.json()) as JsonRpcErrorResponse;
+    expect(plainBody.error.code).toBe(INVALID_REQUEST);
+
+    const emptyTypeResp = await harness.sendMcp(
+      { jsonrpc: JSON_RPC_VERSION, id: FIRST_RPC_ID, method: MCP_METHOD_PING },
+      { headers: { [HEADER_CONTENT_TYPE]: "" } },
+    );
+    expect(emptyTypeResp.status).toBe(HTTP_STATUS_UNSUPPORTED_MEDIA_TYPE);
+    assertSecurityHeaders(emptyTypeResp);
+    expect(harness.forwardedRequests).toHaveLength(ZERO);
   });
 });

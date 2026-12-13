@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import {
   DEFAULT_READ_LINES_LIMIT,
   DEFAULT_RESPONSE_BYTE_BUDGET,
+  LINE_TRUNCATION_MARKER,
   MAX_LINES_PER_FILE,
   MAX_READ_BATCH_ITEMS,
   type ReadLinesItemOutput,
@@ -17,8 +18,12 @@ import {
   ZERO,
 } from "../constants.js";
 import { InvalidParamsError } from "../errors.js";
-import { type WorkspaceFence } from "../security/workspaceFence.js";
+import {
+  type ResolvedWorkspacePath,
+  type WorkspaceFence,
+} from "../security/workspaceFence.js";
 import { splitTextLines } from "./lineSplitter.js";
+import { clipLineToByteBudget } from "./textPreview.js";
 
 function measureBatchBytes(
   items: readonly ReadLinesItemOutput[],
@@ -44,13 +49,22 @@ export async function executeReadLinesTool(
     );
   }
 
-  const resolvedItems = await Promise.all(
-    input.items.map(async (item) => ({
-      item,
-      resolved: await fence.assertReadableTextFile(item.path),
-    })),
-  );
+  const resolvedByRequestedPath = new Map<string, ResolvedWorkspacePath>();
+  const resolvedItems: Array<{
+    readonly item: ReadLinesToolInput["items"][number];
+    readonly resolved: ResolvedWorkspacePath;
+  }> = [];
 
+  for (const item of input.items) {
+    let resolved = resolvedByRequestedPath.get(item.path);
+    if (resolved === undefined) {
+      resolved = await fence.assertReadableTextFile(item.path);
+      resolvedByRequestedPath.set(item.path, resolved);
+    }
+    resolvedItems.push({ item, resolved });
+  }
+
+  const linesByCanonicalPath = new Map<string, readonly string[]>();
   const outputs: ReadLinesItemOutput[] = [];
   let batchTruncated = false;
   let remainingItems = ZERO;
@@ -62,8 +76,12 @@ export async function executeReadLinesTool(
     }
 
     const { item, resolved } = entry;
-    const rawContent = await fs.readFile(resolved.canonicalPath, UTF8_ENCODING);
-    const allLines = splitTextLines(rawContent);
+    let allLines = linesByCanonicalPath.get(resolved.canonicalPath);
+    if (allLines === undefined) {
+      const rawContent = await fs.readFile(resolved.canonicalPath, UTF8_ENCODING);
+      allLines = splitTextLines(rawContent);
+      linesByCanonicalPath.set(resolved.canonicalPath, allLines);
+    }
     const totalLines = allLines.length;
 
     const startLine = Math.max(FIRST_LINE_NUMBER, item.startLine ?? FIRST_LINE_NUMBER);
@@ -138,6 +156,38 @@ export async function executeReadLinesTool(
     }
 
     if (budgetTruncatedItem && selectedLines.length === ZERO) {
+      if (outputs.length === ZERO) {
+        const oversizedLineText = allLines[startLine - ONE] ?? "";
+        const candidateRemaining = resolvedItems.length - itemIndex - ONE;
+        const hasMoreLines = startLine < totalLines;
+        const buildOversizedItem = (preview: string): ReadLinesItemOutput => ({
+          path: resolved.relativePath,
+          startLine,
+          endLine: startLine,
+          totalLines,
+          content: preview,
+          truncated: true,
+          lineTruncated: true,
+          oversizedLines: [startLine],
+          ...(hasMoreLines ? { nextStartLine: startLine + ONE } : {}),
+        });
+        const clippedPreview = clipLineToByteBudget(
+          oversizedLineText,
+          LINE_TRUNCATION_MARKER,
+          (candidate) =>
+            measureBatchBytes(
+              [buildOversizedItem(candidate)],
+              true,
+              candidateRemaining,
+            ) <= DEFAULT_RESPONSE_BYTE_BUDGET,
+        );
+        if (clippedPreview !== null) {
+          outputs.push(buildOversizedItem(clippedPreview));
+          batchTruncated = true;
+          remainingItems = candidateRemaining;
+          break;
+        }
+      }
       batchTruncated = true;
       remainingItems = resolvedItems.length - itemIndex;
       break;
@@ -175,11 +225,12 @@ export async function executeReadLinesTool(
     }
   }
 
-  const byteLength = measureBatchBytes(outputs, batchTruncated, remainingItems);
-  return {
+  const output: ReadLinesToolOutput = {
     items: outputs,
     truncated: batchTruncated,
     remainingItems,
-    byteLength,
+    byteLength: ZERO,
   };
+  output.byteLength = Buffer.byteLength(JSON.stringify(output), UTF8_ENCODING);
+  return output;
 }

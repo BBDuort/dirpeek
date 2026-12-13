@@ -38,6 +38,7 @@ import {
   TEMP_FILE_SUFFIX,
 } from "./constants.js";
 import { CliConfigError } from "./errors.js";
+import { VALID_WORKER_NAME_PATTERN } from "./setupConstants.js";
 import type { DirpeekConfig, ResolvedDirpeekConfig } from "./types.js";
 
 export interface ConfigPathOptions {
@@ -66,27 +67,28 @@ export function generateRelaySecret(): string {
   return crypto.randomBytes(CLI_SECRET_RANDOM_BYTES).toString(HEX_ENCODING);
 }
 
-export function resolveConfigFilePath(options: ConfigPathOptions = {}): string {
+export interface EnsureConfigDirOptions {
+  readonly ownedByDirpeek?: boolean;
+}
+
+export function resolveDefaultConfigDirPath(
+  options: ConfigPathOptions = {},
+): string {
   const env = options.env ?? process.env;
   const platform = options.platform ?? process.platform;
   const homeDir = options.homeDir ?? os.homedir();
-
-  const overridePath = getTrimmedEnvValue(env, ENV_VAR_CONFIG);
-  if (overridePath !== undefined) {
-    return path.resolve(overridePath);
-  }
 
   if (platform === PLATFORM_WIN32) {
     const appData = getTrimmedEnvValue(env, ENV_VAR_APPDATA);
     const baseDir =
       appData ??
       path.join(homeDir, CONFIG_WIN32_APPDATA_DIR, CONFIG_WIN32_ROAMING_DIR);
-    return path.join(baseDir, CONFIG_DIR_NAME, CONFIG_FILE_NAME);
+    return path.join(baseDir, CONFIG_DIR_NAME);
   }
 
   const xdgConfigHome = getTrimmedEnvValue(env, ENV_VAR_XDG_CONFIG_HOME);
   if (xdgConfigHome !== undefined) {
-    return path.join(xdgConfigHome, CONFIG_DIR_NAME, CONFIG_FILE_NAME);
+    return path.join(xdgConfigHome, CONFIG_DIR_NAME);
   }
 
   if (platform === PLATFORM_DARWIN) {
@@ -95,16 +97,28 @@ export function resolveConfigFilePath(options: ConfigPathOptions = {}): string {
       CONFIG_DARWIN_LIBRARY_DIR,
       CONFIG_DARWIN_APP_SUPPORT_DIR,
       CONFIG_DIR_NAME,
-      CONFIG_FILE_NAME,
     );
   }
 
-  return path.join(
-    homeDir,
-    CONFIG_POSIX_DEFAULT_DIR,
-    CONFIG_DIR_NAME,
-    CONFIG_FILE_NAME,
-  );
+  return path.join(homeDir, CONFIG_POSIX_DEFAULT_DIR, CONFIG_DIR_NAME);
+}
+
+export function isOwnedConfigDir(
+  configDir: string,
+  options: ConfigPathOptions = {},
+): boolean {
+  const defaultConfigDir = resolveDefaultConfigDirPath(options);
+  return path.resolve(configDir) === path.resolve(defaultConfigDir);
+}
+
+export function resolveConfigFilePath(options: ConfigPathOptions = {}): string {
+  const env = options.env ?? process.env;
+  const overridePath = getTrimmedEnvValue(env, ENV_VAR_CONFIG);
+  if (overridePath !== undefined) {
+    return path.resolve(overridePath);
+  }
+
+  return path.join(resolveDefaultConfigDirPath(options), CONFIG_FILE_NAME);
 }
 
 export function resolveConfigDirPath(options: ConfigPathOptions = {}): string {
@@ -114,17 +128,57 @@ export function resolveConfigDirPath(options: ConfigPathOptions = {}): string {
 export async function ensureConfigDir(
   configDir: string,
   platform: NodeJS.Platform = process.platform,
+  options: EnsureConfigDirOptions = {},
 ): Promise<string> {
-  await fs.mkdir(configDir, { recursive: true, mode: CONFIG_DIR_MODE });
-  if (platform !== PLATFORM_WIN32) {
+  const createdFirst = await fs.mkdir(configDir, {
+    recursive: true,
+    mode: CONFIG_DIR_MODE,
+  });
+  const shouldRestrictMode =
+    createdFirst !== undefined || options.ownedByDirpeek === true;
+  if (shouldRestrictMode && platform !== PLATFORM_WIN32) {
     await fs.chmod(configDir, CONFIG_DIR_MODE);
   }
   return configDir;
 }
 
+export interface ConfigTargetMetadata {
+  readonly workerName?: string;
+  readonly accountId?: string;
+}
+
+function normalizeOptionalWorkerName(value: unknown): string | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  if (typeof value !== "string") {
+    throw new CliConfigError(ERROR_MESSAGE_INVALID_CONFIG_SCHEMA);
+  }
+  const trimmed = value.trim();
+  if (trimmed.length === ZERO || !VALID_WORKER_NAME_PATTERN.test(trimmed)) {
+    throw new CliConfigError(ERROR_MESSAGE_INVALID_CONFIG_SCHEMA);
+  }
+  return trimmed;
+}
+
+function normalizeOptionalAccountId(value: unknown): string | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  if (typeof value !== "string") {
+    throw new CliConfigError(ERROR_MESSAGE_INVALID_CONFIG_SCHEMA);
+  }
+  const trimmed = value.trim().toLowerCase();
+  if (trimmed.length === ZERO) {
+    throw new CliConfigError(ERROR_MESSAGE_INVALID_CONFIG_SCHEMA);
+  }
+  return trimmed;
+}
+
 export function validateConfigValues(
   relayUrl: string,
   secret: string,
+  metadata?: ConfigTargetMetadata,
 ): DirpeekConfig {
   const trimmedUrl = relayUrl.trim();
   const trimmedSecret = secret.trim();
@@ -145,9 +199,14 @@ export function validateConfigValues(
     throw new CliConfigError(message);
   }
 
+  const workerName = normalizeOptionalWorkerName(metadata?.workerName);
+  const accountId = normalizeOptionalAccountId(metadata?.accountId);
+
   return {
     relayUrl: buildRelayHttpBaseUrl(trimmedUrl),
     secret: trimmedSecret,
+    ...(workerName !== undefined ? { workerName } : {}),
+    ...(accountId !== undefined ? { accountId } : {}),
   };
 }
 
@@ -182,7 +241,15 @@ export async function loadStoredConfig(
     throw new CliConfigError(ERROR_MESSAGE_INVALID_CONFIG_SCHEMA);
   }
 
-  return validateConfigValues(relayUrl, secret);
+  const rawWorkerName = parsed["workerName"];
+  const rawAccountId = parsed["accountId"];
+  const workerName = normalizeOptionalWorkerName(rawWorkerName);
+  const accountId = normalizeOptionalAccountId(rawAccountId);
+
+  return validateConfigValues(relayUrl, secret, {
+    ...(workerName !== undefined ? { workerName } : {}),
+    ...(accountId !== undefined ? { accountId } : {}),
+  });
 }
 
 export async function saveStoredConfig(
@@ -190,9 +257,12 @@ export async function saveStoredConfig(
   config: DirpeekConfig,
   platform: NodeJS.Platform = process.platform,
 ): Promise<DirpeekConfig> {
-  const validated = validateConfigValues(config.relayUrl, config.secret);
+  const validated = validateConfigValues(config.relayUrl, config.secret, {
+    ...(config.workerName !== undefined ? { workerName: config.workerName } : {}),
+    ...(config.accountId !== undefined ? { accountId: config.accountId } : {}),
+  });
   const parentDir = path.dirname(configPath);
-  await fs.mkdir(parentDir, { recursive: true, mode: CONFIG_DIR_MODE });
+  await ensureConfigDir(parentDir, platform);
 
   const suffix = crypto
     .randomBytes(CLI_TEMP_FILE_RANDOM_BYTES)
@@ -248,7 +318,24 @@ export async function resolveOptionalEffectiveConfig(
     throw new CliConfigError(ERROR_MESSAGE_MISSING_SECRET);
   }
 
-  const validated = validateConfigValues(effectiveRelayUrl, effectiveSecret);
+  const isSameRelayAsStored =
+    stored !== null &&
+    (envRelayUrl === undefined ||
+      buildRelayHttpBaseUrl(effectiveRelayUrl) === stored.relayUrl);
+  const validated = validateConfigValues(
+    effectiveRelayUrl,
+    effectiveSecret,
+    isSameRelayAsStored
+      ? {
+          ...(stored.workerName !== undefined
+            ? { workerName: stored.workerName }
+            : {}),
+          ...(stored.accountId !== undefined
+            ? { accountId: stored.accountId }
+            : {}),
+        }
+      : undefined,
+  );
   return {
     ...validated,
     configPath,

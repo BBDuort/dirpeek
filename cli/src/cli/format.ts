@@ -67,8 +67,10 @@ export function formatCommandMenuText(): string {
     "Commands:",
     "  dirpeek temp [directory]       Share a folder with an instant one-time link (no account needed)",
     "  dirpeek perma [directory]      Share a folder on your permanent Cloudflare relay (guided first-run setup)",
+    "  dirpeek perma update           Update your deployed Cloudflare relay Worker in-place (keeps sticky URL)",
+    "  dirpeek perma rotate [--yes]   Rotate DIRPEEK_SECRET in-place and revoke old MCP URLs",
     "  dirpeek perma reset [--yes]    Delete your remote Cloudflare relay Worker and local config.json",
-    "  dirpeek setup                  Prepare local config folder and install cloudflared (no account needed)",
+    "  dirpeek setup [--update]       Prepare local config folder and install/update cloudflared",
     "  dirpeek url [--copy|--reveal]  Show, copy, or reveal your sticky MCP URL",
     "  dirpeek init [options]         Manually configure relay URL and DIRPEEK_SECRET",
     "  dirpeek --help | -h            Show detailed help and environment variables",
@@ -88,8 +90,10 @@ export function formatHelpText(): string {
     "  dirpeek                        Show the command menu",
     "  dirpeek temp [directory]       Share a folder with an instant one-time link (no account needed)",
     "  dirpeek perma [directory]      Latch a folder to your permanent Cloudflare relay (sets up on first run)",
+    "  dirpeek perma update           Redeploy the Cloudflare relay Worker in-place without changing your secret",
+    "  dirpeek perma rotate [--yes]   Rotate DIRPEEK_SECRET in-place and copy your new sticky MCP URL",
     "  dirpeek perma reset [--yes]    Delete remote dirpeek-relay Worker and remove local config.json",
-    "  dirpeek setup                  Prepare local config directory and install cloudflared (no account needed)",
+    "  dirpeek setup [--update]       Prepare local config directory and install/update cloudflared",
     "  dirpeek url [options]          Show, copy, or reveal your sticky MCP URL",
     "  dirpeek init [options]         Manually configure relay URL and DIRPEEK_SECRET",
     "  dirpeek --help | -h            Show this help message",
@@ -108,6 +112,8 @@ export function formatPermaHelpText(): string {
   return [
     "Usage:",
     "  dirpeek perma [directory] [--help | -h]",
+    "  dirpeek perma update [--help | -h]",
+    "  dirpeek perma rotate [--yes | -y | --help | -h]",
     "  dirpeek perma reset [--yes | -y | --help | -h]",
     "",
     "Latches a folder (default: current directory) to your permanent private Cloudflare relay.",
@@ -115,9 +121,39 @@ export function formatPermaHelpText(): string {
     "then stays latched immediately.",
     "",
     "Subcommands:",
+    "  update                      Update your deployed Cloudflare relay Worker in-place (keeps sticky URL)",
+    "  rotate                      Rotate DIRPEEK_SECRET in-place and revoke old MCP URLs",
     "  reset                       Delete the remote dirpeek-relay Worker and remove local config.json",
     "",
     "Options:",
+    "  --help | -h                 Show this help message",
+  ].join(NEWLINE_CHAR);
+}
+
+export function formatPermaUpdateHelpText(): string {
+  return [
+    "Usage:",
+    "  dirpeek perma update [--help | -h]",
+    "",
+    "Redeploys your Cloudflare relay Worker (dirpeek-relay) in-place from the bundled relay code",
+    "without touching DIRPEEK_SECRET or config.json, so your existing sticky MCP URL keeps working.",
+    "",
+    "Options:",
+    "  --help | -h                 Show this help message",
+  ].join(NEWLINE_CHAR);
+}
+
+export function formatPermaRotateHelpText(): string {
+  return [
+    "Usage:",
+    "  dirpeek perma rotate [--yes | -y | --help | -h]",
+    "",
+    "Generates a new 256-bit DIRPEEK_SECRET, uploads it to your Cloudflare Worker in-place,",
+    "updates local config.json, and copies the new sticky MCP URL to your clipboard.",
+    "Old MCP URLs stop working immediately.",
+    "",
+    "Options:",
+    "  --yes | -y                  Skip interactive confirmation prompt",
     "  --help | -h                 Show this help message",
   ].join(NEWLINE_CHAR);
 }
@@ -152,12 +188,13 @@ export function formatInitHelpText(): string {
 export function formatSetupHelpText(): string {
   return [
     "Usage:",
-    "  dirpeek setup [--help | -h]",
+    "  dirpeek setup [--update | --help | -h]",
     "",
     "Prepares your local dirpeek config directory and ensures cloudflared is ready",
     "inside dirpeek's private config folder (no cloud account required).",
     "",
     "Options:",
+    "  --update                    Force re-download the latest official cloudflared binary",
     "  --help | -h                 Show this help message",
   ].join(NEWLINE_CHAR);
 }
@@ -217,13 +254,21 @@ export function formatLightweightSetupSummary(params: {
   readonly configDir: string;
   readonly cloudflaredPath: string;
   readonly cloudflaredSource: CloudflaredSource;
+  readonly updated?: boolean;
 }): string {
-  const tunnelStatus = describeCloudflaredSource(
-    params.cloudflaredSource,
-    params.cloudflaredPath,
-  );
+  const tunnelStatus =
+    params.updated === true
+      ? `Updated (${params.cloudflaredPath})`
+      : describeCloudflaredSource(
+          params.cloudflaredSource,
+          params.cloudflaredPath,
+        );
+  const heading =
+    params.updated === true
+      ? "dirpeek setup --update complete! (cloudflared updated)"
+      : "dirpeek setup complete! (no cloud account needed)";
   return [
-    "dirpeek setup complete! (no cloud account needed)",
+    heading,
     `Config dir:  ${params.configDir}`,
     `cloudflared: ${tunnelStatus}`,
     "",
@@ -343,6 +388,50 @@ export function formatPermaResetSummary(params: {
   ].join(NEWLINE_CHAR);
 }
 
+export function formatPermaUpdateSummary(params: {
+  readonly relayUrl: string;
+}): string {
+  const httpBase = buildRelayHttpBaseUrl(params.relayUrl);
+  const mcpShape = buildRelayMcpEndpointShape(params.relayUrl);
+  return [
+    "Permanent Cloudflare relay updated in-place!",
+    `Relay:     ${httpBase}`,
+    `MCP URL:   ${mcpShape} (unchanged)`,
+    "Secret:    Unchanged (existing Gemini/ChatGPT connector keeps working without edits).",
+  ].join(NEWLINE_CHAR);
+}
+
+export function formatPermaRotateSummary(params: {
+  readonly configPath: string;
+  readonly relayUrl: string;
+  readonly copiedToClipboard: boolean;
+  readonly hasEnvSecretOverride: boolean;
+}): string {
+  const httpBase = buildRelayHttpBaseUrl(params.relayUrl);
+  const mcpShape = buildRelayMcpEndpointShape(params.relayUrl);
+  const clipboardLine = params.copiedToClipboard
+    ? "Clipboard: New sticky MCP URL copied! Paste it into Gemini/ChatGPT to reconnect."
+    : "Clipboard: Automatic copy unavailable on this system. Run \"dirpeek url --reveal\" to view your new URL.";
+
+  const lines = [
+    "Permanent relay secret rotated!",
+    `Relay:     ${httpBase}`,
+    `MCP URL:   ${mcpShape}`,
+    `Config:    ${params.configPath}`,
+    clipboardLine,
+    "Revoked:   Previous MCP URLs using the old secret are now revoked immediately.",
+    "Next step: Update your Gemini/ChatGPT MCP connector with the new URL.",
+  ];
+
+  if (params.hasEnvSecretOverride) {
+    lines.push(
+      `Warning:   ${RELAY_SECRET_ENV_VAR} is set in your environment and will override ${params.configPath} until updated or unset.`,
+    );
+  }
+
+  return lines.join(NEWLINE_CHAR);
+}
+
 export function formatStartupBanner(params: {
   readonly canonicalRoot: string;
   readonly relayUrl: string;
@@ -357,7 +446,7 @@ export function formatStartupBanner(params: {
     `MCP URL:   ${mcpShape}`,
     `Tools:     ${toolsList}`,
     "Connect:   Gemini (Connected Apps -> MCP -> Next) | ChatGPT (Authentication -> No authentication)",
-    "Tip:       Run \"dirpeek url --copy\" anytime for your sticky URL. Press Ctrl+C to unlatch and exit.",
+    "Controls:  [c] copy URL | [r] reveal URL | [Ctrl+C] unlatch and exit",
   ].join(NEWLINE_CHAR);
 }
 

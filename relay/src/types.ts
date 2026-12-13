@@ -24,6 +24,8 @@ export interface RelayWebSocket {
   readonly readyState: number;
   send(message: string | ArrayBuffer): void;
   close(code?: number, reason?: string): void;
+  serializeAttachment?(attachment: unknown): void;
+  deserializeAttachment?(): unknown;
 }
 
 export interface RelayDurableObjectState<

@@ -4,6 +4,38 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 ## [Unreleased]
 
+## [v0.4.0] - 2026-12-14
+
+### Added
+
+- Fifth read-only MCP tool, `outline`, returns bounded declarations and line numbers without function or method bodies for TS/JS/TSX/JSX, Python, Rust, Luau/Lua, Go, and C/C++, with glob scoping and truncation metadata.
+- `tree` options `includeStats` and `includeGit` expose bounded file statistics and security-filtered Git branch, head, status, diff stat, and recent commits.
+- `search` adds validated POSIX `glob` filtering and `filesOnly` per-file summaries; `git_diff` adds historical `baseRef`, `statOnly`, literal pathspecs, and fenced working-tree `untrackedFiles`.
+- `dirpeek perma update` redeploys the managed relay in-place; `dirpeek perma rotate [--yes | -y]` rotates the secret and copies the new URL; `dirpeek setup --update` atomically refreshes managed `cloudflared`.
+- Permanent sessions gain `c`/`r`/`Ctrl+C` hotkeys. Configuration optionally records Worker name and Cloudflare account identity for lifecycle checks.
+
+### Changed
+
+- **Breaking response schema:** `search` replaces `hits` with file-grouped `matches` containing merged, non-overlapping context hunks. Consumers must migrate to `path`/`hunks` with `startLine`, `endLine`, `matchLines`, and `content`.
+- **Relay protocol update:** MCP POST requests now require `Content-Type: application/json` and return `415` otherwise. CLI WebSockets send `X-Dirpeek-Session-Id` and `X-Dirpeek-Reconnect` for session ownership across hibernation; legacy clients without these headers remain accepted.
+- Existing managed `perma` users can run `dirpeek perma update` after updating the CLI to receive relay changes without changing their URL or secret. Refresh MCP tool discovery for the new schemas.
+- Aligned package manifests, lockfile workspace versions, and `SERVER_VERSION` to `0.4.0`; updated README, architecture, and security documentation.
+
+### Fixed
+
+- `search` bounds long-line previews and trims surrounding context before dropping matches; `read_lines` caches repeated file slices and returns UTF-8-safe oversized-line previews with continuation metadata.
+- Binary sniffing accepts valid UTF-8 sequences at the sample boundary while rejecting malformed complete-file endings.
+- `git_diff` handles explicit deleted and renamed source paths and canonical diff prefixes; `tree` reports incomplete Git metadata when subcommands fail.
+- Interactive prompts cancel on EOF or `Ctrl+C`; hotkeys ignore pasted chunks and fragmented terminal escape sequences. Permanent sessions resume stdin after onboarding and restore raw mode on exit.
+- Relay clients enforce handshake and pong deadlines, stop reconnecting on deleted-Worker `404` responses, and exit cleanly when replaced. Reset preserves local config on ambiguous deletion failures.
+
+### Security
+
+- Regex searches run in deadline-bounded workers with pattern-length caps, preventing catastrophic backtracking from blocking the main event loop. Unexpected workspace errors return sanitized JSON-RPC errors.
+- `.gitignore` loading rejects symlinks, escaped parent directories, non-regular files, and oversized rule files. Git metadata and diffs use shell-free read-only commands and fenced paths; diffs additionally validate refs, enforce literal pathspecs, and filter binary content.
+- Lifecycle commands verify managed Worker targets and stored Cloudflare account identity; relay URL configuration rejects embedded credentials and MCP token paths. Config setup preserves permissions on pre-existing external parent directories.
+- Relay session attachments prevent stale reconnects from displacing newer sessions across hibernation. Both HTTP transports share JSON-RPC and JSON media-type validation; all five MCP tools remain strictly read-only.
+
 ## [v0.3.0] - 2026-12-14
 
 ### Added

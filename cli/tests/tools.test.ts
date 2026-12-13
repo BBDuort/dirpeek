@@ -1,12 +1,43 @@
-import { DEFAULT_READ_LINES_LIMIT } from "@dirpeek/shared";
-import { afterEach, describe, expect, it } from "vitest";
+import fs from "node:fs/promises";
+import path from "node:path";
+import {
+  DEFAULT_READ_LINES_LIMIT,
+  DEFAULT_RESPONSE_BYTE_BUDGET,
+  DEFAULT_SEARCH_CONTEXT_LINES,
+  DEFAULT_SEARCH_MAX_HITS,
+  JSON_RPC_VERSION,
+  LINE_TRUNCATION_MARKER,
+  MAX_SEARCH_CONTEXT_LINES,
+  MAX_SEARCH_LINE_CHARS,
+  MAX_SEARCH_PATTERN_LENGTH,
+  MAX_TREE_GIT_RECENT_COMMITS,
+  MCP_METHOD_TOOLS_CALL,
+  TOOL_OUTLINE,
+  TOOL_SEARCH,
+} from "@dirpeek/shared";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  ERROR_MESSAGE_SEARCH_REGEX_TIMEOUT,
+  GIT_CONFIG_DISABLE_FSMONITOR,
+  GIT_ENV_DISABLED_VALUE,
+  GIT_ENV_OPTIONAL_LOCKS,
+  GIT_ENV_TERMINAL_PROMPT,
+  GIT_FLAG_CONFIG,
+  GIT_FLAG_NO_OPTIONAL_LOCKS,
+  ONE,
+  UTF8_DECODER_LABEL,
+  ZERO,
+} from "../src/constants.js";
 import { InvalidParamsError, SecurityFenceError, ToolExecutionError } from "../src/errors.js";
+import { extractAuditMetadata } from "../src/relay/audit.js";
 import { createWorkspaceFence } from "../src/security/workspaceFence.js";
 import { executeGitDiffTool } from "../src/tools/gitDiff.js";
+import { buildReadOnlyGitInvocation, runGitCommand } from "../src/tools/gitRunner.js";
 import { executeReadLinesTool } from "../src/tools/readLines.js";
 import { executeSearchTool } from "../src/tools/search.js";
 import { executeTreeTool } from "../src/tools/tree.js";
 import {
+  createDirEscapeLink,
   createTempWorkspace,
   initGitRepo,
   runGit,
@@ -15,6 +46,24 @@ import {
 } from "./helpers.js";
 
 const workspaces: TempWorkspace[] = [];
+const TWO = 2;
+const THREE = 3;
+const FOUR = 4;
+const FIVE = 5;
+const GIT_TEST_TIMEOUT_MS = 15000;
+const REDOS_INPUT_REPEATS = 32;
+const REDOS_REGEX_TIMEOUT_MS = 120;
+const EVENT_LOOP_TICK_INTERVAL_MS = 15;
+const PNG_HEADER_BYTES = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+const OVERSIZED_LINE_CHARS = 70000;
+const OVERSIZED_DEEP_OFFSET_CHARS = 40000;
+const SEARCH_DEDUP_MATCH_COUNT = 50;
+const SEARCH_DEDUP_COMPACT_MAX_BYTES = 6000;
+const BUDGET_FILL_CONTEXT_LINE_CHARS = 480;
+const BUDGET_FILL_BLOCK_COUNT = 22;
+const BUDGET_FILL_SEPARATOR_LINES = 8;
+const EMOJI_CHUNK = "🚀";
+const EMOJI_REPEAT_COUNT = 18000;
 
 afterEach(async () => {
   while (workspaces.length > 0) {
@@ -85,17 +134,32 @@ describe("bounded read-only tools", () => {
     const literalResult = await executeSearchTool(fence, {
       pattern: "NEEDLE_",
       mode: "literal",
-      contextLines: 1,
+      contextLines: ONE,
     });
-    expect(literalResult.hitCount).toBe(3);
+    expect(literalResult.hitCount).toBe(THREE);
     expect(literalResult.truncated).toBe(false);
-    expect(literalResult.hits.some((hit) => hit.path === ".env")).toBe(false);
+    expect(literalResult.matches.some((entry) => entry.path === ".env")).toBe(false);
+    expect(literalResult.matches.length).toBe(TWO);
 
-    const firstHit = literalResult.hits[0];
-    expect(firstHit?.path).toBe("src/alpha.ts");
-    expect(firstHit?.lineNumber).toBe(2);
-    expect(firstHit?.before).toEqual([{ lineNumber: 1, text: "const before = 0;" }]);
-    expect(firstHit?.after).toEqual([{ lineNumber: 3, text: "const after = 2;" }]);
+    const alphaFile = literalResult.matches[ZERO];
+    expect(alphaFile?.path).toBe("src/alpha.ts");
+    expect(alphaFile?.hunks.length).toBe(ONE);
+    expect(alphaFile?.hunks[ZERO]).toEqual({
+      startLine: ONE,
+      endLine: FIVE,
+      matchLines: [TWO, FOUR],
+      content: [
+        "const before = 0;",
+        "export const NEEDLE_ONE = 1;",
+        "const after = 2;",
+        "export const NEEDLE_TWO = 3;",
+        "const tail = 4;",
+      ].join("\n"),
+    });
+
+    const betaFile = literalResult.matches[ONE];
+    expect(betaFile?.path).toBe("src/beta.ts");
+    expect(betaFile?.hunks[ZERO]?.matchLines).toEqual([TWO]);
 
     const regexCapped = await executeSearchTool(fence, {
       pattern: "^export\\s+const\\s+NEEDLE_\\w+",
@@ -278,5 +342,805 @@ describe("bounded read-only tools", () => {
     await expect(
       executeGitDiffTool(fence, { paths: [".env"] }),
     ).rejects.toBeInstanceOf(SecurityFenceError);
+  }, GIT_TEST_TIMEOUT_MS);
+
+  it("tree includeStats annotates text files, omits line counts on binary files, and respects byte budgets", async () => {
+    const ws = await makeWorkspace();
+    await writeWorkspaceFile(ws.root, "src/one.ts", "const a = 1;\n");
+    await writeWorkspaceFile(ws.root, "src/multi.ts", "line1\nline2\nline3\n");
+    await writeWorkspaceFile(ws.root, "src/empty.txt", "");
+    await writeWorkspaceFile(ws.root, "assets/icon.png", Buffer.from([137, 80, 78, 71, 0, 1]));
+    await writeWorkspaceFile(ws.root, "src/sniffed-bin.txt", Buffer.from([65, 66, 0, 67, 68]));
+
+    const fence = await createWorkspaceFence(ws.root);
+
+    const defaultTree = await executeTreeTool(fence, {});
+    expect(defaultTree.git).toBeUndefined();
+    expect(defaultTree.tree).toContain("  one.ts");
+    expect(defaultTree.tree).not.toContain("1 line");
+    expect(defaultTree.tree).not.toContain("B)");
+
+    const statsTree = await executeTreeTool(fence, { includeStats: true });
+    expect(statsTree.git).toBeUndefined();
+    expect(statsTree.tree).toContain("one.ts (1 line, 13B)");
+    expect(statsTree.tree).toContain("multi.ts (3 lines, 18B)");
+    expect(statsTree.tree).toContain("empty.txt (0 lines, 0B)");
+    expect(statsTree.tree).toContain("icon.png (6B)");
+    expect(statsTree.tree).not.toContain("icon.png (0 lines");
+    expect(statsTree.tree).toContain("sniffed-bin.txt (5B)");
+    expect(statsTree.tree).not.toContain("sniffed-bin.txt (1 line");
+    expect(statsTree.byteLength).toBeLessThanOrEqual(DEFAULT_RESPONSE_BYTE_BUDGET);
   });
+
+  it("tree includeGit handles non-git folders, unborn repos, commits, detached HEAD, and strictly fences secrets and ignored files", async () => {
+    const nonGitWs = await makeWorkspace();
+    await writeWorkspaceFile(nonGitWs.root, "notes.txt", "hello\n");
+    const nonGitFence = await createWorkspaceFence(nonGitWs.root);
+
+    const nonGitTree = await executeTreeTool(nonGitFence, { includeGit: true });
+    expect(nonGitTree.git).toEqual({ isGitRepository: false });
+    expect(nonGitTree.tree).toContain("notes.txt");
+
+    const unbornWs = await makeWorkspace();
+    await initGitRepo(unbornWs.root);
+    await writeWorkspaceFile(unbornWs.root, "draft.ts", "export const draft = 1;\n");
+    const unbornFence = await createWorkspaceFence(unbornWs.root);
+
+    const unbornTree = await executeTreeTool(unbornFence, { includeGit: true });
+    expect(unbornTree.git?.isGitRepository).toBe(true);
+    if (unbornTree.git?.isGitRepository) {
+      expect(unbornTree.git.head).toBeNull();
+      expect(unbornTree.git.detached).toBe(false);
+      expect(unbornTree.git.recentCommits).toEqual([]);
+      expect(unbornTree.git.statusEntries).toEqual([
+        { status: "??", path: "draft.ts" },
+      ]);
+    }
+
+    const gitWs = await makeWorkspace();
+    await initGitRepo(gitWs.root);
+    await writeWorkspaceFile(gitWs.root, ".gitignore", "ignored.log\n");
+    await writeWorkspaceFile(gitWs.root, "src/app.ts", "export const step = 0;\n");
+    await runGit(gitWs.root, ["add", ".gitignore", "src/app.ts"]);
+    await runGit(gitWs.root, ["commit", "-m", "commit 0"]);
+
+    for (let commitNum = 1; commitNum <= MAX_TREE_GIT_RECENT_COMMITS + 2; commitNum += 1) {
+      await writeWorkspaceFile(
+        gitWs.root,
+        "src/app.ts",
+        `export const step = ${commitNum};\n`,
+      );
+      await runGit(gitWs.root, ["add", "src/app.ts"]);
+      await runGit(gitWs.root, ["commit", "-m", `commit ${commitNum}`]);
+    }
+
+    await writeWorkspaceFile(gitWs.root, "src/app.ts", "export const step = 99;\n");
+    await writeWorkspaceFile(gitWs.root, "src/newFile.ts", "export const fresh = true;\n");
+    await writeWorkspaceFile(gitWs.root, ".env", "API_KEY=super-secret\n");
+    await writeWorkspaceFile(gitWs.root, "private.key", "PRIVATE KEY DATA\n");
+    await writeWorkspaceFile(gitWs.root, "ignored.log", "ignored log content\n");
+    await runGit(gitWs.root, ["add", "-f", "ignored.log"]);
+
+    const gitFence = await createWorkspaceFence(gitWs.root);
+    const gitTree = await executeTreeTool(gitFence, {
+      includeGit: true,
+      includeStats: true,
+    });
+    expect(gitTree.byteLength).toBeLessThanOrEqual(DEFAULT_RESPONSE_BYTE_BUDGET);
+    expect(Buffer.byteLength(JSON.stringify(gitTree), "utf8")).toBeLessThanOrEqual(
+      DEFAULT_RESPONSE_BYTE_BUDGET,
+    );
+
+    const serialized = JSON.stringify(gitTree);
+    expect(serialized).not.toContain(".env");
+    expect(serialized).not.toContain("private.key");
+    expect(serialized).not.toContain("ignored.log");
+    expect(serialized).not.toContain("API_KEY");
+
+    expect(gitTree.git?.isGitRepository).toBe(true);
+    if (gitTree.git?.isGitRepository) {
+      expect(gitTree.git.branch).not.toBeNull();
+      expect(gitTree.git.head).not.toBeNull();
+      expect(gitTree.git.detached).toBe(false);
+      expect(gitTree.git.recentCommits.length).toBe(MAX_TREE_GIT_RECENT_COMMITS);
+      expect(gitTree.git.recentCommits[0]?.subject).toBe(
+        `commit ${MAX_TREE_GIT_RECENT_COMMITS + 2}`,
+      );
+      expect(
+        gitTree.git.statusEntries.some(
+          (entry) => entry.path === "src/app.ts" && entry.status.includes("M"),
+        ),
+      ).toBe(true);
+      expect(
+        gitTree.git.statusEntries.some(
+          (entry) => entry.path === "src/newFile.ts" && entry.status === "??",
+        ),
+      ).toBe(true);
+      expect(gitTree.git.excludedStatusEntries).toBeGreaterThanOrEqual(3);
+      expect(gitTree.git.diffStat).toContain("src/app.ts");
+      expect(gitTree.git.diffStat).toContain("1 file changed");
+    }
+
+    const headCommit = (await runGit(gitWs.root, ["rev-parse", "HEAD"])).trim();
+    await runGit(gitWs.root, ["checkout", "--detach", headCommit]);
+    const detachedTree = await executeTreeTool(gitFence, { includeGit: true });
+    expect(detachedTree.git?.isGitRepository).toBe(true);
+    if (detachedTree.git?.isGitRepository) {
+      expect(detachedTree.git.branch).toBeNull();
+      expect(detachedTree.git.detached).toBe(true);
+      expect(detachedTree.git.head).not.toBeNull();
+    }
+  }, GIT_TEST_TIMEOUT_MS);
+
+  it("git_diff supports historical baseRef, statOnly, option-injection rejection, and fenced untrackedFiles", async () => {
+    const gitWs = await makeWorkspace();
+    await initGitRepo(gitWs.root);
+    await writeWorkspaceFile(gitWs.root, ".gitignore", "secret-ignored.txt\n");
+    await writeWorkspaceFile(gitWs.root, "src/core.ts", "export const v = 1;\n");
+    await runGit(gitWs.root, ["add", ".gitignore", "src/core.ts"]);
+    await runGit(gitWs.root, ["commit", "-m", "v1"]);
+    await runGit(gitWs.root, ["tag", "v0.1.0"]);
+
+    await writeWorkspaceFile(gitWs.root, "src/core.ts", "export const v = 2;\nexport const extra = 3;\n");
+    await writeWorkspaceFile(gitWs.root, ".env", "HISTORICAL_SECRET=do-not-leak\n");
+    await writeWorkspaceFile(gitWs.root, "secret-ignored.txt", "ignored tracked change\n");
+    await writeWorkspaceFile(gitWs.root, "logo.png", Buffer.from([137, 80, 78, 71, 0, 2]));
+    await runGit(gitWs.root, ["add", "-f", "src/core.ts", ".env", "secret-ignored.txt", "logo.png"]);
+    await runGit(gitWs.root, ["commit", "-m", "v2"]);
+
+    const fence = await createWorkspaceFence(gitWs.root);
+
+    const histDiff = await executeGitDiffTool(fence, { baseRef: "HEAD~1" });
+    expect(histDiff.isGitRepository).toBe(true);
+    expect(histDiff.baseRef).toBe("HEAD~1");
+    expect(histDiff.untrackedFiles).toBeUndefined();
+    expect(histDiff.diff).toContain("+export const v = 2;");
+    expect(histDiff.diff).not.toContain("HISTORICAL_SECRET");
+    expect(histDiff.diff).not.toContain(".env");
+    expect(histDiff.diff).not.toContain("secret-ignored.txt");
+    expect(histDiff.diff).not.toContain("logo.png");
+    expect(histDiff.excludedFiles).toBe(3);
+
+    const tagStatDiff = await executeGitDiffTool(fence, {
+      baseRef: "v0.1.0",
+      statOnly: true,
+    });
+    expect(tagStatDiff.baseRef).toBe("v0.1.0");
+    expect(tagStatDiff.statOnly).toBe(true);
+    expect(tagStatDiff.diff).toContain("src/core.ts | +2 -1");
+    expect(tagStatDiff.diff).toContain("1 file changed, 2 insertions(+), 1 deletion(-)");
+    expect(tagStatDiff.diff).not.toContain(".env");
+    expect(tagStatDiff.diff).not.toContain("secret-ignored.txt");
+    expect(tagStatDiff.diff).not.toContain("logo.png");
+    expect(tagStatDiff.excludedFiles).toBe(3);
+
+    await writeWorkspaceFile(gitWs.root, "src/core.ts", "export const v = 3;\n");
+    await writeWorkspaceFile(gitWs.root, "src/untracked.ts", "export const added = true;\n");
+    await writeWorkspaceFile(gitWs.root, "untracked.key", "KEY=secret\n");
+
+    const workingTreeDiff = await executeGitDiffTool(fence, {});
+    expect(workingTreeDiff.untrackedFiles).toEqual(["src/untracked.ts"]);
+    expect(workingTreeDiff.untrackedFiles).not.toContain("untracked.key");
+    expect(workingTreeDiff.excludedFiles).toBeGreaterThanOrEqual(1);
+    expect(workingTreeDiff.diff).toContain("+export const v = 3;");
+
+    const workingTreeStat = await executeGitDiffTool(fence, { statOnly: true });
+    expect(workingTreeStat.statOnly).toBe(true);
+    expect(workingTreeStat.diff).toContain("src/core.ts");
+    expect(workingTreeStat.untrackedFiles).toEqual(["src/untracked.ts"]);
+
+    await expect(
+      executeGitDiffTool(fence, { baseRef: "nonexistent-ref-xyz" }),
+    ).rejects.toBeInstanceOf(ToolExecutionError);
+
+    await expect(
+      executeGitDiffTool(fence, { baseRef: "--output=evil" }),
+    ).rejects.toBeInstanceOf(InvalidParamsError);
+
+    await expect(
+      executeGitDiffTool(fence, { baseRef: "   " }),
+    ).rejects.toBeInstanceOf(InvalidParamsError);
+
+    await expect(
+      executeGitDiffTool(fence, { baseRef: "HEAD\0bad" }),
+    ).rejects.toBeInstanceOf(InvalidParamsError);
+
+    await expect(
+      executeGitDiffTool(fence, { staged: true, baseRef: "HEAD~1" }),
+    ).rejects.toBeInstanceOf(InvalidParamsError);
+  }, GIT_TEST_TIMEOUT_MS);
+
+  it("search supports glob pre-filtering, filesOnly per-file summaries with caps, and safe audit logging without pattern", async () => {
+    const ws = await makeWorkspace();
+    await writeWorkspaceFile(
+      ws.root,
+      "src/a.ts",
+      ["const a = 1;", "const TOKEN = 'x';", "const TOKEN_2 = 'y';"].join("\n"),
+    );
+    await writeWorkspaceFile(
+      ws.root,
+      "src/nested/b.tsx",
+      ["const b = 1;", "const c = 2;", "export const TOKEN = 'z';"].join("\n"),
+    );
+    await writeWorkspaceFile(ws.root, "src/c.py", "TOKEN = 1\n");
+    await writeWorkspaceFile(ws.root, "docs/readme.md", "TOKEN in docs\n");
+    await writeWorkspaceFile(ws.root, ".env", "TOKEN=secret-env\n");
+
+    const fence = await createWorkspaceFence(ws.root);
+
+    const globScoped = await executeSearchTool(fence, {
+      pattern: "TOKEN",
+      glob: "*.{ts,tsx}",
+      contextLines: ZERO,
+    });
+    expect(globScoped.scannedFiles).toBe(TWO);
+    expect(globScoped.hitCount).toBe(THREE);
+    expect(globScoped.files).toBeUndefined();
+    expect(globScoped.matches.map((entry) => entry.path)).toEqual([
+      "src/a.ts",
+      "src/nested/b.tsx",
+    ]);
+    expect(globScoped.matches[ZERO]?.hunks[ZERO]?.matchLines).toEqual([TWO, THREE]);
+
+    const pathGlobScoped = await executeSearchTool(fence, {
+      pattern: "TOKEN",
+      glob: "src/**/*.py",
+      contextLines: ZERO,
+    });
+    expect(pathGlobScoped.scannedFiles).toBe(ONE);
+    expect(pathGlobScoped.hitCount).toBe(ONE);
+    expect(pathGlobScoped.matches[ZERO]?.path).toBe("src/c.py");
+
+    const summaryResult = await executeSearchTool(fence, {
+      pattern: "TOKEN",
+      glob: "*.{ts,tsx}",
+      filesOnly: true,
+    });
+    expect(summaryResult.matches).toEqual([]);
+    expect(summaryResult.files).toEqual([
+      { path: "src/a.ts", matchCount: TWO, firstLineNumber: TWO },
+      { path: "src/nested/b.tsx", matchCount: ONE, firstLineNumber: THREE },
+    ]);
+    expect(summaryResult.hitCount).toBe(THREE);
+    expect(summaryResult.scannedFiles).toBe(TWO);
+    expect(summaryResult.truncated).toBe(false);
+    expect(summaryResult.byteLength).toBeLessThanOrEqual(DEFAULT_RESPONSE_BYTE_BUDGET);
+
+    const cappedSummary = await executeSearchTool(fence, {
+      pattern: "TOKEN",
+      filesOnly: true,
+      maxHits: TWO,
+    });
+    expect(cappedSummary.matches).toEqual([]);
+    expect(cappedSummary.files?.length).toBe(2);
+    expect(cappedSummary.truncated).toBe(true);
+    const summedMatches = (cappedSummary.files ?? []).reduce(
+      (acc, entry) => acc + entry.matchCount,
+      0,
+    );
+    expect(cappedSummary.hitCount).toBe(summedMatches);
+
+    await expect(
+      executeSearchTool(fence, { pattern: "TOKEN", glob: "   " }),
+    ).rejects.toBeInstanceOf(InvalidParamsError);
+
+    const searchAudit = extractAuditMetadata({
+      jsonrpc: JSON_RPC_VERSION,
+      id: 1,
+      method: MCP_METHOD_TOOLS_CALL,
+      params: {
+        name: TOOL_SEARCH,
+        arguments: {
+          pattern: "TOP_SECRET_QUERY_PATTERN",
+          subpath: "src",
+          glob: "*.{ts,tsx}",
+          filesOnly: true,
+          maxHits: 10,
+        },
+      },
+    });
+    expect(searchAudit.toolName).toBe(TOOL_SEARCH);
+    expect(searchAudit.summary).toContain("subpath=src");
+    expect(searchAudit.summary).toContain("glob=*.{ts,tsx}");
+    expect(searchAudit.summary).toContain("filesOnly=true");
+    expect(searchAudit.summary).toContain("maxHits=10");
+    expect(searchAudit.summary).not.toContain("TOP_SECRET_QUERY_PATTERN");
+
+    const outlineAudit = extractAuditMetadata({
+      jsonrpc: JSON_RPC_VERSION,
+      id: 2,
+      method: MCP_METHOD_TOOLS_CALL,
+      params: {
+        name: TOOL_OUTLINE,
+        arguments: {
+          subpath: "src",
+          glob: "src/**/*.rs",
+          maxFiles: 15,
+        },
+      },
+    });
+    expect(outlineAudit.toolName).toBe(TOOL_OUTLINE);
+    expect(outlineAudit.summary).toBe("subpath=src glob=src/**/*.rs maxFiles=15");
+  });
+
+  it("read_lines caches same-file validation and reads across multiple slices in a single batch and enforces byte budgets", async () => {
+    const ws = await makeWorkspace();
+    const totalLineCount = 180;
+    const fileLines = Array.from(
+      { length: totalLineCount },
+      (_, index) => `row-${String(index + 1).padStart(3, "0")}`,
+    );
+    await writeWorkspaceFile(ws.root, "src/multi.ts", fileLines.join("\n"));
+
+    const fence = await createWorkspaceFence(ws.root);
+    const assertSpy = vi.spyOn(fence, "assertReadableTextFile");
+    const readFileSpy = vi.spyOn(fs, "readFile");
+
+    try {
+      const multiSlice = await executeReadLinesTool(fence, {
+        items: [
+          { path: "src/multi.ts", startLine: 1, endLine: 3 },
+          { path: "src/multi.ts", startLine: 120, endLine: 122 },
+          { path: "src/multi.ts", startLine: 179, endLine: 180 },
+        ],
+      });
+
+      expect(multiSlice.truncated).toBe(false);
+      expect(multiSlice.remainingItems).toBe(0);
+      expect(multiSlice.items.length).toBe(3);
+      expect(multiSlice.items[0]?.content).toBe("row-001\nrow-002\nrow-003");
+      expect(multiSlice.items[0]?.totalLines).toBe(totalLineCount);
+      expect(multiSlice.items[1]?.content).toBe("row-120\nrow-121\nrow-122");
+      expect(multiSlice.items[1]?.totalLines).toBe(totalLineCount);
+      expect(multiSlice.items[2]?.content).toBe("row-179\nrow-180");
+      expect(multiSlice.items[2]?.totalLines).toBe(totalLineCount);
+
+      expect(assertSpy).toHaveBeenCalledTimes(1);
+      expect(readFileSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      assertSpy.mockRestore();
+      readFileSpy.mockRestore();
+    }
+
+    const widePayload = "z".repeat(250);
+    const largeLines = Array.from(
+      { length: 300 },
+      (_, index) => `L${String(index + 1).padStart(3, "0")}:${widePayload}`,
+    );
+    await writeWorkspaceFile(ws.root, "src/large-multi.ts", largeLines.join("\n"));
+
+    const budgetBatch = await executeReadLinesTool(fence, {
+      items: [
+        { path: "src/large-multi.ts", startLine: 1, endLine: 200 },
+        { path: "src/large-multi.ts", startLine: 201, endLine: 300 },
+      ],
+    });
+    expect(budgetBatch.truncated).toBe(true);
+    expect(budgetBatch.byteLength).toBeLessThanOrEqual(DEFAULT_RESPONSE_BYTE_BUDGET);
+    expect(budgetBatch.items.length).toBeGreaterThanOrEqual(1);
+    expect(budgetBatch.remainingItems).toBeGreaterThanOrEqual(0);
+  });
+
+  it("enforces read-only git flags/env, canonical diff prefixes under diff.mnemonicPrefix=true, and untracked binary exclusion", async () => {
+    const invocation = buildReadOnlyGitInvocation(["status", "--porcelain"], {
+      PATH: "/usr/bin",
+    });
+    expect(invocation.args).toEqual([
+      GIT_FLAG_NO_OPTIONAL_LOCKS,
+      GIT_FLAG_CONFIG,
+      GIT_CONFIG_DISABLE_FSMONITOR,
+      "status",
+      "--porcelain",
+    ]);
+    expect(invocation.env[GIT_ENV_OPTIONAL_LOCKS]).toBe(GIT_ENV_DISABLED_VALUE);
+    expect(invocation.env[GIT_ENV_TERMINAL_PROMPT]).toBe(GIT_ENV_DISABLED_VALUE);
+
+    const gitWs = await makeWorkspace();
+    await initGitRepo(gitWs.root);
+    await runGit(gitWs.root, ["config", "diff.mnemonicPrefix", "true"]);
+    await runGit(gitWs.root, ["config", "diff.noprefix", "true"]);
+    await writeWorkspaceFile(gitWs.root, "src/feature.ts", "export const x = 1;\n");
+    await writeWorkspaceFile(gitWs.root, ".env", "SECRET=old\n");
+    await runGit(gitWs.root, ["add", "src/feature.ts", ".env"]);
+    await runGit(gitWs.root, ["commit", "-m", "initial"]);
+
+    await writeWorkspaceFile(gitWs.root, "src/feature.ts", "export const x = 2;\n");
+    await writeWorkspaceFile(gitWs.root, ".env", "SECRET=new-leaked\n");
+    await writeWorkspaceFile(gitWs.root, "src/untracked.ts", "export const ok = true;\n");
+    await writeWorkspaceFile(gitWs.root, "assets/untracked-logo.png", PNG_HEADER_BYTES);
+
+    const fence = await createWorkspaceFence(gitWs.root);
+    const diffResult = await executeGitDiffTool(fence, {});
+    expect(diffResult.isGitRepository).toBe(true);
+    expect(diffResult.diff).toContain("diff --git a/src/feature.ts b/src/feature.ts");
+    expect(diffResult.diff).toContain("+export const x = 2;");
+    expect(diffResult.diff).not.toContain(".env");
+    expect(diffResult.diff).not.toContain("new-leaked");
+    expect(diffResult.untrackedFiles).toEqual(["src/untracked.ts"]);
+    expect(diffResult.untrackedFiles).not.toContain("assets/untracked-logo.png");
+    expect(diffResult.excludedFiles).toBeGreaterThanOrEqual(ONE + ONE);
+  }, GIT_TEST_TIMEOUT_MS);
+
+  it("terminates catastrophic regex backtracking on deadline without freezing the main event loop and enforces MAX_SEARCH_PATTERN_LENGTH", async () => {
+    const ws = await makeWorkspace();
+    await writeWorkspaceFile(
+      ws.root,
+      "redos.txt",
+      `${"a".repeat(REDOS_INPUT_REPEATS)}!\n`,
+    );
+    const fence = await createWorkspaceFence(ws.root);
+
+    await expect(
+      executeSearchTool(fence, {
+        pattern: "a".repeat(MAX_SEARCH_PATTERN_LENGTH + ONE),
+        mode: "regex",
+      }),
+    ).rejects.toBeInstanceOf(InvalidParamsError);
+
+    let eventLoopTicks = ZERO;
+    const tickTimer = setInterval(() => {
+      eventLoopTicks += ONE;
+    }, EVENT_LOOP_TICK_INTERVAL_MS);
+
+    try {
+      let caughtError: unknown;
+      try {
+        await executeSearchTool(
+          fence,
+          { pattern: "(a+)+$", mode: "regex" },
+          { regexTimeoutMs: REDOS_REGEX_TIMEOUT_MS },
+        );
+      } catch (error) {
+        caughtError = error;
+      }
+
+      expect(caughtError).toBeInstanceOf(ToolExecutionError);
+      expect((caughtError as Error).message).toBe(
+        ERROR_MESSAGE_SEARCH_REGEX_TIMEOUT,
+      );
+      expect(eventLoopTicks).toBeGreaterThan(ZERO);
+    } finally {
+      clearInterval(tickTimer);
+    }
+  });
+
+  it("search merges overlapping context by file with zero duplicate lines and keeps compact payloads", async () => {
+    const ws = await makeWorkspace();
+    const constantLines: string[] = [];
+    for (let index = ONE; index <= SEARCH_DEDUP_MATCH_COUNT; index += ONE) {
+      constantLines.push(`export const CONST_VALUE_${index} = ${index};`);
+      if (index % THREE === ZERO) {
+        constantLines.push("");
+      }
+    }
+    await writeWorkspaceFile(ws.root, "shared/src/constants.ts", constantLines.join("\n"));
+
+    const fence = await createWorkspaceFence(ws.root);
+    const result = await executeSearchTool(fence, {
+      pattern: "export const",
+      contextLines: DEFAULT_SEARCH_CONTEXT_LINES,
+      maxHits: DEFAULT_SEARCH_MAX_HITS,
+    });
+
+    expect(result.hitCount).toBe(SEARCH_DEDUP_MATCH_COUNT);
+    expect(result.truncated).toBe(false);
+    expect(result.matches.length).toBe(ONE);
+    expect(result.byteLength).toBeLessThan(SEARCH_DEDUP_COMPACT_MAX_BYTES);
+
+    const fileEntry = result.matches[ZERO];
+    expect(fileEntry?.path).toBe("shared/src/constants.ts");
+    expect(fileEntry?.hunks.length).toBe(ONE);
+
+    const seenLineNumbers = new Set<number>();
+    for (const hunk of fileEntry?.hunks ?? []) {
+      const linesInHunk = hunk.content.split("\n");
+      expect(linesInHunk.length).toBe(hunk.endLine - hunk.startLine + ONE);
+      for (let lineNo = hunk.startLine; lineNo <= hunk.endLine; lineNo += ONE) {
+        expect(seenLineNumbers.has(lineNo)).toBe(false);
+        seenLineNumbers.add(lineNo);
+      }
+    }
+    expect(seenLineNumbers.size).toBe(constantLines.length);
+  });
+
+  it("search clips oversized lines and trims surrounding context before dropping valid matches under budget", async () => {
+    const ws = await makeWorkspace();
+    const giantContextLine = "A".repeat(OVERSIZED_LINE_CHARS);
+    await writeWorkspaceFile(
+      ws.root,
+      "minified-neighbor.ts",
+      [giantContextLine, "export const VALID_NEIGHBOR_MATCH = true;", giantContextLine].join("\n"),
+    );
+
+    const deepLine = `${"x".repeat(OVERSIZED_DEEP_OFFSET_CHARS)}DEEP_NEEDLE_TOKEN${"y".repeat(OVERSIZED_DEEP_OFFSET_CHARS)}`;
+    await writeWorkspaceFile(ws.root, "minified-deep.ts", deepLine);
+
+    const fence = await createWorkspaceFence(ws.root);
+
+    const neighborResult = await executeSearchTool(fence, {
+      pattern: "VALID_NEIGHBOR_MATCH",
+      subpath: "minified-neighbor.ts",
+      contextLines: TWO,
+    });
+    expect(neighborResult.hitCount).toBe(ONE);
+    expect(neighborResult.truncated).toBe(false);
+    expect(neighborResult.byteLength).toBeLessThanOrEqual(DEFAULT_RESPONSE_BYTE_BUDGET);
+    const neighborHunk = neighborResult.matches[ZERO]?.hunks[ZERO];
+    expect(neighborHunk?.matchLines).toEqual([TWO]);
+    expect(neighborHunk?.lineTruncated).toBe(true);
+    const neighborLines = neighborHunk?.content.split("\n") ?? [];
+    expect(neighborLines[ZERO]?.length).toBeLessThanOrEqual(MAX_SEARCH_LINE_CHARS);
+    expect(neighborLines[ZERO]?.endsWith(LINE_TRUNCATION_MARKER)).toBe(true);
+    expect(neighborLines[ONE]).toBe("export const VALID_NEIGHBOR_MATCH = true;");
+    expect(neighborLines[TWO]?.length).toBeLessThanOrEqual(MAX_SEARCH_LINE_CHARS);
+
+    const deepResult = await executeSearchTool(fence, {
+      pattern: "DEEP_NEEDLE_TOKEN",
+      subpath: "minified-deep.ts",
+      contextLines: ZERO,
+    });
+    expect(deepResult.hitCount).toBe(ONE);
+    const deepHunk = deepResult.matches[ZERO]?.hunks[ZERO];
+    expect(deepHunk?.lineTruncated).toBe(true);
+    expect(deepHunk?.content.length).toBeLessThanOrEqual(MAX_SEARCH_LINE_CHARS);
+    expect(deepHunk?.content).toContain("DEEP_NEEDLE_TOKEN");
+
+    const budgetWs = await makeWorkspace();
+    const longCtx = "c".repeat(BUDGET_FILL_CONTEXT_LINE_CHARS);
+    const blocks: string[] = [];
+    for (let blockIdx = ONE; blockIdx <= BUDGET_FILL_BLOCK_COUNT; blockIdx += ONE) {
+      for (let pad = ZERO; pad < MAX_SEARCH_CONTEXT_LINES; pad += ONE) {
+        blocks.push(`pre_${blockIdx}_${pad}_${longCtx}`);
+      }
+      blocks.push(`TARGET_BUDGET_HIT_${blockIdx}`);
+      for (let pad = ZERO; pad < MAX_SEARCH_CONTEXT_LINES; pad += ONE) {
+        blocks.push(`post_${blockIdx}_${pad}_${longCtx}`);
+      }
+      for (let sep = ZERO; sep < BUDGET_FILL_SEPARATOR_LINES; sep += ONE) {
+        blocks.push(`sep_${blockIdx}_${sep}`);
+      }
+    }
+    await writeWorkspaceFile(budgetWs.root, "budget.txt", blocks.join("\n"));
+
+    const budgetFence = await createWorkspaceFence(budgetWs.root);
+    const budgetResult = await executeSearchTool(budgetFence, {
+      pattern: "TARGET_BUDGET_HIT_",
+      contextLines: MAX_SEARCH_CONTEXT_LINES,
+      maxHits: DEFAULT_SEARCH_MAX_HITS,
+    });
+    expect(budgetResult.truncated).toBe(true);
+    expect(budgetResult.byteLength).toBeLessThanOrEqual(DEFAULT_RESPONSE_BYTE_BUDGET);
+    const hunks = budgetResult.matches[ZERO]?.hunks ?? [];
+    expect(hunks.length).toBeGreaterThan(ONE);
+    const lastHunk = hunks[hunks.length - ONE];
+    const fullContextSpanLines = MAX_SEARCH_CONTEXT_LINES * TWO + ONE;
+    expect((lastHunk?.endLine ?? ZERO) - (lastHunk?.startLine ?? ZERO) + ONE).toBeLessThan(
+      fullContextSpanLines,
+    );
+    expect(lastHunk?.content).toContain("TARGET_BUDGET_HIT_");
+  });
+
+  it("read_lines returns a UTF-8-safe clipped preview with continuation for 70 KB single lines without empty batches", async () => {
+    const ws = await makeWorkspace();
+    const oversizedUtf8Line = EMOJI_CHUNK.repeat(EMOJI_REPEAT_COUNT);
+    expect(Buffer.byteLength(oversizedUtf8Line, "utf8")).toBeGreaterThan(
+      DEFAULT_RESPONSE_BYTE_BUDGET,
+    );
+    await writeWorkspaceFile(
+      ws.root,
+      "with-giant-middle.txt",
+      ["header-line", oversizedUtf8Line, "footer-line"].join("\n"),
+    );
+    await writeWorkspaceFile(
+      ws.root,
+      "single-giant-line.js",
+      `const bundle="${"m".repeat(OVERSIZED_LINE_CHARS)}";`,
+    );
+
+    const fence = await createWorkspaceFence(ws.root);
+
+    const middleRead = await executeReadLinesTool(fence, {
+      items: [{ path: "with-giant-middle.txt", startLine: TWO, endLine: THREE }],
+    });
+    expect(middleRead.truncated).toBe(true);
+    expect(middleRead.remainingItems).toBe(ZERO);
+    expect(middleRead.byteLength).toBeLessThanOrEqual(DEFAULT_RESPONSE_BYTE_BUDGET);
+    expect(Buffer.byteLength(JSON.stringify(middleRead), "utf8")).toBeLessThanOrEqual(
+      DEFAULT_RESPONSE_BYTE_BUDGET,
+    );
+    expect(middleRead.items.length).toBe(ONE);
+
+    const clippedItem = middleRead.items[ZERO];
+    expect(clippedItem?.startLine).toBe(TWO);
+    expect(clippedItem?.endLine).toBe(TWO);
+    expect(clippedItem?.totalLines).toBe(THREE);
+    expect(clippedItem?.truncated).toBe(true);
+    expect(clippedItem?.lineTruncated).toBe(true);
+    expect(clippedItem?.oversizedLines).toEqual([TWO]);
+    expect(clippedItem?.nextStartLine).toBe(THREE);
+    expect(clippedItem?.content.endsWith(LINE_TRUNCATION_MARKER)).toBe(true);
+    expect(() =>
+      new TextDecoder(UTF8_DECODER_LABEL, { fatal: true }).decode(
+        Buffer.from(clippedItem?.content ?? "", "utf8"),
+      ),
+    ).not.toThrow();
+
+    const followUp = await executeReadLinesTool(fence, {
+      items: [{ path: "with-giant-middle.txt", startLine: clippedItem?.nextStartLine, endLine: THREE }],
+    });
+    expect(followUp.truncated).toBe(false);
+    expect(followUp.items[ZERO]?.content).toBe("footer-line");
+    expect(followUp.items[ZERO]?.lineTruncated).toBeUndefined();
+
+    const singleLineRead = await executeReadLinesTool(fence, {
+      items: [{ path: "single-giant-line.js", startLine: ONE }],
+    });
+    expect(singleLineRead.truncated).toBe(true);
+    expect(singleLineRead.items.length).toBe(ONE);
+    expect(singleLineRead.byteLength).toBeLessThanOrEqual(DEFAULT_RESPONSE_BYTE_BUDGET);
+    const singleItem = singleLineRead.items[ZERO];
+    expect(singleItem?.startLine).toBe(ONE);
+    expect(singleItem?.endLine).toBe(ONE);
+    expect(singleItem?.totalLines).toBe(ONE);
+    expect(singleItem?.lineTruncated).toBe(true);
+    expect(singleItem?.oversizedLines).toEqual([ONE]);
+    expect(singleItem?.nextStartLine).toBeUndefined();
+    expect(singleItem?.content.startsWith('const bundle="')).toBe(true);
+    expect(singleItem?.content.endsWith(LINE_TRUNCATION_MARKER)).toBe(true);
+  });
+
+  it("git_diff allows explicit deleted and renamed source paths and literal bracket pathspecs while rejecting deleted secrets, binaries, and escapes", async () => {
+    const gitWs = await makeWorkspace();
+    await initGitRepo(gitWs.root);
+    await writeWorkspaceFile(gitWs.root, "src/removed.ts", "export const removed = true;\n");
+    await writeWorkspaceFile(gitWs.root, "src/old-name.ts", "export const renamed = 1;\n");
+    await writeWorkspaceFile(gitWs.root, "routes/[id]/page.ts", "export const page = 1;\n");
+    await writeWorkspaceFile(gitWs.root, ".env", "DELETED_SECRET=top-secret\n");
+    await writeWorkspaceFile(gitWs.root, "deleted.png", PNG_HEADER_BYTES);
+    await runGit(gitWs.root, [
+      "add",
+      "-f",
+      "src/removed.ts",
+      "src/old-name.ts",
+      "routes/[id]/page.ts",
+      ".env",
+      "deleted.png",
+    ]);
+    await runGit(gitWs.root, ["commit", "-m", "initial"]);
+
+    await fs.unlink(path.join(gitWs.root, "src/removed.ts"));
+    await fs.rename(
+      path.join(gitWs.root, "src/old-name.ts"),
+      path.join(gitWs.root, "src/new-name.ts"),
+    );
+    await fs.unlink(path.join(gitWs.root, ".env"));
+    await fs.unlink(path.join(gitWs.root, "deleted.png"));
+    await writeWorkspaceFile(gitWs.root, "routes/[id]/page.ts", "export const page = 2;\n");
+
+    const escapeLinkDir = path.join(gitWs.root, "escaped-dir");
+    await createDirEscapeLink(gitWs.outsideRoot, escapeLinkDir);
+
+    const fence = await createWorkspaceFence(gitWs.root);
+
+    const deletedDiff = await executeGitDiffTool(fence, {
+      paths: ["src/removed.ts"],
+    });
+    expect(deletedDiff.isGitRepository).toBe(true);
+    expect(deletedDiff.diff).toContain("diff --git a/src/removed.ts b/src/removed.ts");
+    expect(deletedDiff.diff).toContain("-export const removed = true;");
+
+    const renamedOldDiff = await executeGitDiffTool(fence, {
+      paths: ["src/old-name.ts"],
+    });
+    expect(renamedOldDiff.diff).toContain("diff --git a/src/old-name.ts b/src/old-name.ts");
+    expect(renamedOldDiff.diff).toContain("-export const renamed = 1;");
+
+    const bracketDiff = await executeGitDiffTool(fence, {
+      paths: ["routes/[id]/page.ts"],
+    });
+    expect(bracketDiff.diff).toContain("diff --git a/routes/[id]/page.ts b/routes/[id]/page.ts");
+    expect(bracketDiff.diff).toContain("+export const page = 2;");
+
+    await expect(
+      executeGitDiffTool(fence, { paths: [".env"] }),
+    ).rejects.toMatchObject({
+      name: "SecurityFenceError",
+      code: "SECRET_DENIED",
+    });
+
+    await expect(
+      executeGitDiffTool(fence, { paths: ["deleted.png"] }),
+    ).rejects.toMatchObject({
+      name: "SecurityFenceError",
+      code: "BINARY_FILE",
+    });
+
+    await expect(
+      executeGitDiffTool(fence, { paths: ["escaped-dir/missing.ts"] }),
+    ).rejects.toMatchObject({
+      name: "SecurityFenceError",
+      code: "SYMLINK_ESCAPE",
+    });
+
+    await expect(
+      executeGitDiffTool(fence, { paths: ["../outside/missing.ts"] }),
+    ).rejects.toMatchObject({
+      name: "SecurityFenceError",
+      code: "PATH_TRAVERSAL",
+    });
+  }, GIT_TEST_TIMEOUT_MS);
+
+  it("tree includeGit reports explicit unavailable and incomplete flags when git subcommands fail without leaking local paths", async () => {
+    const gitWs = await makeWorkspace();
+    await initGitRepo(gitWs.root);
+    await writeWorkspaceFile(gitWs.root, "src/app.ts", "export const ok = 1;\n");
+    await runGit(gitWs.root, ["add", "src/app.ts"]);
+    await runGit(gitWs.root, ["commit", "-m", "initial"]);
+
+    const fence = await createWorkspaceFence(gitWs.root);
+
+    const statusFailedTree = await executeTreeTool(
+      fence,
+      { includeGit: true },
+      {
+        runGit: async (cwd, args) => {
+          if (args.includes("status")) {
+            throw new Error(`git status timed out in ${gitWs.root}`);
+          }
+          return await runGitCommand(cwd, args);
+        },
+      },
+    );
+    expect(statusFailedTree.truncated).toBe(true);
+    expect(JSON.stringify(statusFailedTree)).not.toContain(gitWs.root);
+    expect(statusFailedTree.git?.isGitRepository).toBe(true);
+    if (statusFailedTree.git?.isGitRepository) {
+      expect(statusFailedTree.git.incomplete).toBe(true);
+      expect(statusFailedTree.git.statusUnavailable).toBe(true);
+      expect(statusFailedTree.git.diffStatUnavailable).toBeUndefined();
+      expect(statusFailedTree.git.truncated).toBe(true);
+    }
+
+    const diffStatFailedTree = await executeTreeTool(
+      fence,
+      { includeGit: true },
+      {
+        runGit: async (cwd, args) => {
+          if (args.includes("--numstat")) {
+            throw new Error(`git diff failed in ${gitWs.root}`);
+          }
+          return await runGitCommand(cwd, args);
+        },
+      },
+    );
+    expect(diffStatFailedTree.truncated).toBe(true);
+    expect(JSON.stringify(diffStatFailedTree)).not.toContain(gitWs.root);
+    expect(diffStatFailedTree.git?.isGitRepository).toBe(true);
+    if (diffStatFailedTree.git?.isGitRepository) {
+      expect(diffStatFailedTree.git.incomplete).toBe(true);
+      expect(diffStatFailedTree.git.diffStatUnavailable).toBe(true);
+      expect(diffStatFailedTree.git.statusUnavailable).toBeUndefined();
+      expect(diffStatFailedTree.git.truncated).toBe(true);
+    }
+
+    const logFailedTree = await executeTreeTool(
+      fence,
+      { includeGit: true },
+      {
+        runGit: async (cwd, args) => {
+          if (args.includes("log")) {
+            throw new Error(`git log failed in ${gitWs.root}`);
+          }
+          return await runGitCommand(cwd, args);
+        },
+      },
+    );
+    expect(logFailedTree.truncated).toBe(true);
+    expect(logFailedTree.git?.isGitRepository).toBe(true);
+    if (logFailedTree.git?.isGitRepository) {
+      expect(logFailedTree.git.incomplete).toBe(true);
+      expect(logFailedTree.git.recentCommitsUnavailable).toBe(true);
+      expect(logFailedTree.git.truncated).toBe(true);
+    }
+  }, GIT_TEST_TIMEOUT_MS);
 });

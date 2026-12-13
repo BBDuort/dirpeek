@@ -1,7 +1,11 @@
 import { NEWLINE_CHAR } from "../constants.js";
 import { ensureCloudflared } from "../temp/cloudflaredInstaller.js";
 import type { EnsureCloudflaredFunction } from "../temp/cloudflaredTypes.js";
-import { ensureConfigDir, resolveConfigDirPath } from "./config.js";
+import {
+  ensureConfigDir,
+  isOwnedConfigDir,
+  resolveConfigDirPath,
+} from "./config.js";
 import { CLI_EXIT_OK } from "./constants.js";
 import { formatLightweightSetupSummary } from "./format.js";
 import type { CliIo, FetchFunction } from "./types.js";
@@ -12,6 +16,7 @@ export interface RunSetupCommandParams {
   readonly arch: NodeJS.Architecture;
   readonly homeDir: string;
   readonly io: CliIo;
+  readonly forceUpdate?: boolean;
   readonly ensureCloudflared?: EnsureCloudflaredFunction;
   readonly fetchImpl?: FetchFunction;
 }
@@ -29,10 +34,21 @@ export async function runSetupCommand(
     platform: params.platform,
     homeDir: params.homeDir,
   });
+  const ownedByDirpeek = isOwnedConfigDir(configDir, {
+    env: params.env,
+    platform: params.platform,
+    homeDir: params.homeDir,
+  });
 
-  await ensureConfigDir(configDir, params.platform);
+  await ensureConfigDir(configDir, params.platform, { ownedByDirpeek });
 
-  writeLine(params.io.stdout, "Preparing local dirpeek environment...");
+  const forceUpdate = params.forceUpdate ?? false;
+  writeLine(
+    params.io.stdout,
+    forceUpdate
+      ? "Updating managed cloudflared binary..."
+      : "Preparing local dirpeek environment...",
+  );
 
   const resolved = await ensureBinary({
     env: params.env,
@@ -40,6 +56,7 @@ export async function runSetupCommand(
     arch: params.arch,
     homeDir: params.homeDir,
     configDir,
+    ...(forceUpdate ? { forceUpdate: true } : {}),
     ...(params.fetchImpl !== undefined ? { fetchImpl: params.fetchImpl } : {}),
     onStatus: (message) => {
       writeLine(params.io.stdout, message);
@@ -53,6 +70,7 @@ export async function runSetupCommand(
       configDir,
       cloudflaredPath: resolved.binaryPath,
       cloudflaredSource: resolved.source,
+      ...(forceUpdate ? { updated: true } : {}),
     }),
   );
 

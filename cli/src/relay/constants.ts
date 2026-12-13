@@ -13,6 +13,7 @@ export const PROTOCOL_HTTP = "http:";
 export const PROTOCOL_HTTPS = "https:";
 export const PROTOCOL_WS = "ws:";
 export const PROTOCOL_WSS = "wss:";
+export const RELAY_MCP_PATH_SEGMENT = "mcp";
 
 export const AUDIT_SUMMARY_MAX_ITEMS = 4;
 export const AUDIT_SUMMARY_SEPARATOR = ", ";
@@ -25,6 +26,10 @@ export const ERROR_MESSAGE_INVALID_RELAY_URL =
   "Relay URL must be a valid http://, https://, ws://, or wss:// URL";
 export const ERROR_MESSAGE_RELAY_URL_QUERY_FORBIDDEN =
   "Relay URL must not include query parameters";
+export const ERROR_MESSAGE_RELAY_URL_CREDENTIALS_FORBIDDEN =
+  "Relay URL must not include embedded username or password credentials";
+export const ERROR_MESSAGE_RELAY_URL_MCP_PATH_FORBIDDEN =
+  "Relay URL must be the base relay URL (e.g. https://dirpeek-relay.<subdomain>.workers.dev) without an /mcp or /mcp/<secret> path";
 export const ERROR_MESSAGE_EMPTY_RELAY_SECRET =
   "Relay secret must be a non-empty string";
 export const ERROR_MESSAGE_FRAME_TOO_LARGE =
@@ -36,5 +41,7 @@ export const ERROR_MESSAGE_LOCAL_DISPATCH_FAILED =
   "Local MCP request execution failed";
 export const ERROR_MESSAGE_AUTH_FAILED =
   "Relay rejected authentication (HTTP 401): check DIRPEEK_SECRET";
+export const ERROR_MESSAGE_RELAY_NOT_FOUND =
+  "Cloudflare relay Worker not found (HTTP 404)";
 export const ERROR_MESSAGE_UNEXPECTED_RESPONSE_PREFIX =
   "Unexpected relay HTTP response: ";

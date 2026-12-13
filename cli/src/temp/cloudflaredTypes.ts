@@ -37,6 +37,7 @@ export interface EnsureCloudflaredOptions {
   readonly probeSystemPath?: CloudflaredPathProbe;
   readonly extractTgz?: CloudflaredTgzExtractor;
   readonly downloadTimeoutMs?: number;
+  readonly forceUpdate?: boolean;
   readonly onStatus?: (message: string) => void;
 }
 

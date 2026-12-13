@@ -18,11 +18,14 @@ import {
   FLAG_REVEAL,
   FLAG_SECRET,
   FLAG_SECRET_PREFIX,
+  FLAG_UPDATE,
   FLAG_VERSION_LONG,
   FLAG_VERSION_SHORT,
   FLAG_YES_LONG,
   FLAG_YES_SHORT,
   SUBCOMMAND_RESET,
+  SUBCOMMAND_ROTATE,
+  SUBCOMMAND_UPDATE,
 } from "./constants.js";
 import { CliUsageError } from "./errors.js";
 import type { ParsedCliCommand } from "./types.js";
@@ -105,6 +108,8 @@ function parseInitArgs(args: readonly string[]): ParsedCliCommand {
 }
 
 function parseSetupArgs(args: readonly string[]): ParsedCliCommand {
+  let update = false;
+
   for (let index = ZERO; index < args.length; index += ONE) {
     const token = args[index];
     if (token === undefined) {
@@ -115,6 +120,11 @@ function parseSetupArgs(args: readonly string[]): ParsedCliCommand {
       return { kind: "setup_help" };
     }
 
+    if (token === FLAG_UPDATE) {
+      update = true;
+      continue;
+    }
+
     if (token.startsWith(FLAG_PREFIX)) {
       throw new CliUsageError(`Unknown option for setup: ${token}`);
     }
@@ -122,7 +132,7 @@ function parseSetupArgs(args: readonly string[]): ParsedCliCommand {
     throw new CliUsageError(`Unexpected argument for setup: ${token}`);
   }
 
-  return { kind: "setup" };
+  return { kind: "setup", update };
 }
 
 function parseTempArgs(args: readonly string[]): ParsedCliCommand {
@@ -234,10 +244,68 @@ function parsePermaResetArgs(args: readonly string[]): ParsedCliCommand {
   };
 }
 
+function parsePermaUpdateArgs(args: readonly string[]): ParsedCliCommand {
+  for (let index = ZERO; index < args.length; index += ONE) {
+    const token = args[index];
+    if (token === undefined) {
+      continue;
+    }
+
+    if (token === FLAG_HELP_LONG || token === FLAG_HELP_SHORT) {
+      return { kind: "perma_update_help" };
+    }
+
+    if (token.startsWith(FLAG_PREFIX)) {
+      throw new CliUsageError(`Unknown option for perma update: ${token}`);
+    }
+
+    throw new CliUsageError(`Unexpected argument for perma update: ${token}`);
+  }
+
+  return { kind: "perma_update" };
+}
+
+function parsePermaRotateArgs(args: readonly string[]): ParsedCliCommand {
+  let yes = false;
+
+  for (let index = ZERO; index < args.length; index += ONE) {
+    const token = args[index];
+    if (token === undefined) {
+      continue;
+    }
+
+    if (token === FLAG_HELP_LONG || token === FLAG_HELP_SHORT) {
+      return { kind: "perma_rotate_help" };
+    }
+
+    if (token === FLAG_YES_LONG || token === FLAG_YES_SHORT) {
+      yes = true;
+      continue;
+    }
+
+    if (token.startsWith(FLAG_PREFIX)) {
+      throw new CliUsageError(`Unknown option for perma rotate: ${token}`);
+    }
+
+    throw new CliUsageError(`Unexpected argument for perma rotate: ${token}`);
+  }
+
+  return {
+    kind: "perma_rotate",
+    yes,
+  };
+}
+
 function parsePermaArgs(args: readonly string[]): ParsedCliCommand {
   const first = args[ZERO];
   if (first === SUBCOMMAND_RESET) {
     return parsePermaResetArgs(args.slice(ONE));
+  }
+  if (first === SUBCOMMAND_UPDATE) {
+    return parsePermaUpdateArgs(args.slice(ONE));
+  }
+  if (first === SUBCOMMAND_ROTATE) {
+    return parsePermaRotateArgs(args.slice(ONE));
   }
 
   let directory: string | undefined;

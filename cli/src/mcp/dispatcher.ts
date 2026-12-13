@@ -13,6 +13,7 @@ import {
   SERVER_NAME,
   SERVER_VERSION,
   TOOL_GIT_DIFF,
+  TOOL_OUTLINE,
   TOOL_READ_LINES,
   TOOL_SEARCH,
   TOOL_TREE,
@@ -25,10 +26,14 @@ import {
   type McpToolCallResult,
   type McpToolsListResult,
 } from "@dirpeek/shared";
-import { ONE } from "../constants.js";
+import {
+  ERROR_MESSAGE_INTERNAL_WORKSPACE_READ,
+  ONE,
+} from "../constants.js";
 import { InvalidParamsError, SecurityFenceError, ToolExecutionError } from "../errors.js";
 import { createWorkspaceFence, type WorkspaceFence } from "../security/workspaceFence.js";
 import { executeGitDiffTool } from "../tools/gitDiff.js";
+import { executeOutlineTool } from "../tools/outline/index.js";
 import { executeReadLinesTool } from "../tools/readLines.js";
 import { executeSearchTool } from "../tools/search.js";
 import { executeTreeTool } from "../tools/tree.js";
@@ -36,6 +41,7 @@ import {
   assertValidToolName,
   MCP_TOOL_DEFINITIONS,
   validateGitDiffInput,
+  validateOutlineInput,
   validateReadLinesInput,
   validateSearchInput,
   validateTreeInput,
@@ -51,7 +57,11 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function isValidJsonRpcId(value: unknown): value is JsonRpcId {
-  return value === null || typeof value === "string" || typeof value === "number";
+  return (
+    value === null ||
+    typeof value === "string" ||
+    (typeof value === "number" && Number.isFinite(value))
+  );
 }
 
 function makeSuccessResponse(id: JsonRpcId, result: unknown): JsonRpcSuccessResponse {
@@ -163,6 +173,11 @@ async function handleToolsCall(
         const result = await executeGitDiffTool(fence, input);
         return makeToolSuccessResult(result);
       }
+      case TOOL_OUTLINE: {
+        const input = validateOutlineInput(rawArguments);
+        const result = await executeOutlineTool(fence, input);
+        return makeToolSuccessResult(result);
+      }
     }
   } catch (error) {
     if (error instanceof SecurityFenceError || error instanceof ToolExecutionError) {
@@ -242,8 +257,13 @@ export async function createMcpDispatcher(workspaceRoot: string): Promise<McpDis
         if (error instanceof InvalidParamsError) {
           return isNotification ? null : makeErrorResponse(responseId, INVALID_PARAMS, error.message);
         }
-        const message = error instanceof Error ? error.message : "Internal server error";
-        return isNotification ? null : makeErrorResponse(responseId, INTERNAL_ERROR, message);
+        return isNotification
+          ? null
+          : makeErrorResponse(
+              responseId,
+              INTERNAL_ERROR,
+              ERROR_MESSAGE_INTERNAL_WORKSPACE_READ,
+            );
       }
     },
   };

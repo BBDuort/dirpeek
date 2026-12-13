@@ -21,6 +21,7 @@ import {
   ERROR_MESSAGE_NON_INTERACTIVE_SETUP,
   ERROR_MESSAGE_RELAY_DEPLOY_FAILED,
   ERROR_MESSAGE_SECRET_UPLOAD_FAILED,
+  RELAY_WORKER_NAME,
   SETUP_STEP_AUTH,
   SETUP_STEP_DEPLOY,
   SETUP_STEP_HEALTH,
@@ -43,6 +44,7 @@ import type {
 import {
   extractWorkersDevUrl,
   isWranglerAuthenticated,
+  resolveSingleWranglerAccountId,
   stripAnsiCodes,
 } from "./wranglerOutput.js";
 import { createDefaultWranglerRunner } from "./wranglerRunner.js";
@@ -101,6 +103,7 @@ export async function runCloudflareSetup(
     io: params.io,
   });
 
+  let detectedAccountId: string | undefined;
   if (!isWranglerAuthenticated(whoamiResult)) {
     writeLine(
       params.io.stdout,
@@ -116,8 +119,10 @@ export async function runCloudflareSetup(
     if (loginResult.exitCode !== CLI_EXIT_OK) {
       throw new CliConfigError(ERROR_MESSAGE_CLOUDFLARE_LOGIN_FAILED);
     }
+    detectedAccountId = resolveSingleWranglerAccountId(loginResult, params.env);
   } else {
     writeLine(params.io.stdout, "Cloudflare account authenticated.");
+    detectedAccountId = resolveSingleWranglerAccountId(whoamiResult, params.env);
   }
 
   writeLine(
@@ -197,7 +202,14 @@ export async function runCloudflareSetup(
     });
     const saved = await saveStoredConfig(
       configPath,
-      { relayUrl, secret },
+      {
+        relayUrl,
+        secret,
+        workerName: RELAY_WORKER_NAME,
+        ...(detectedAccountId !== undefined
+          ? { accountId: detectedAccountId }
+          : {}),
+      },
       params.platform,
     );
 

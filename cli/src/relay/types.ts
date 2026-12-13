@@ -8,6 +8,7 @@ export type RelayClientState =
   | "reconnecting"
   | "replaced"
   | "auth_failed"
+  | "relay_not_found"
   | "stopped";
 
 export type RelayAuditStatus = "ok" | "error";
@@ -35,6 +36,11 @@ export interface RelayAuthFailedInfo {
   readonly message: string;
 }
 
+export interface RelayNotFoundInfo {
+  readonly statusCode: number;
+  readonly message: string;
+}
+
 export interface RelayReconnectInfo {
   readonly attempt: number;
   readonly delayMs: number;
@@ -52,7 +58,10 @@ export interface RelayClientOptions {
   readonly relayUrl: string;
   readonly secret: string;
   readonly dispatcher: McpDispatcher;
+  readonly sessionId?: string;
   readonly heartbeatIntervalMs?: number;
+  readonly pongTimeoutMs?: number;
+  readonly handshakeTimeoutMs?: number;
   readonly maxPayloadBytes?: number;
   readonly closeTimeoutMs?: number;
   readonly backoff?: RelayBackoffConfig;
@@ -61,6 +70,7 @@ export interface RelayClientOptions {
   readonly onDisconnected?: (info: RelayCloseInfo) => void;
   readonly onReplaced?: (info: RelayCloseInfo) => void;
   readonly onAuthFailed?: (info: RelayAuthFailedInfo) => void;
+  readonly onRelayNotFound?: (info: RelayNotFoundInfo) => void;
   readonly onReconnectScheduled?: (info: RelayReconnectInfo) => void;
   readonly onAuditEvent?: (event: RelayAuditEvent) => void;
   readonly onError?: (error: Error) => void;

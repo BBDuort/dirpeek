@@ -1,5 +1,7 @@
 import {
   CORS_ALLOW_METHODS_MCP,
+  HEADER_DIRPEEK_RECONNECT,
+  HEADER_DIRPEEK_SESSION_ID,
   HEADER_UPGRADE,
   HTTP_STATUS_BAD_REQUEST,
   HTTP_STATUS_GATEWAY_TIMEOUT,
@@ -18,8 +20,10 @@ import {
   RELAY_ROUTE_WS,
   RELAY_SECURITY_HEADERS,
   RELAY_TIMEOUT,
+  RELAY_WS_MAX_SESSION_ID_LENGTH,
   RELAY_WS_PING_MESSAGE,
   RELAY_WS_PONG_MESSAGE,
+  RELAY_WS_RECONNECT_HEADER_VALUE,
   RELAY_WS_TAG_CLI,
   WEBSOCKET_UPGRADE_VALUE,
   WORKSPACE_OFFLINE,
@@ -74,6 +78,54 @@ interface PendingRequest<TSocket extends RelayWebSocket> {
   resolve(response: Response): void;
 }
 
+interface CliSessionAttachment {
+  readonly sessionId: string;
+}
+
+function readIncomingSessionId(request: Request): string | null {
+  const raw = request.headers.get(HEADER_DIRPEEK_SESSION_ID);
+  if (raw === null) {
+    return null;
+  }
+  const trimmed = raw.trim();
+  if (
+    trimmed.length === ZERO ||
+    trimmed.length > RELAY_WS_MAX_SESSION_ID_LENGTH
+  ) {
+    return null;
+  }
+  return trimmed;
+}
+
+function isReconnectHeaderSet(request: Request): boolean {
+  const raw = request.headers.get(HEADER_DIRPEEK_RECONNECT);
+  return raw !== null && raw.trim() === RELAY_WS_RECONNECT_HEADER_VALUE;
+}
+
+function readSocketSessionId(socket: RelayWebSocket): string | null {
+  if (typeof socket.deserializeAttachment !== "function") {
+    return null;
+  }
+  let raw: unknown;
+  try {
+    raw = socket.deserializeAttachment();
+  } catch {
+    return null;
+  }
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    return null;
+  }
+  const candidate = (raw as Record<string, unknown>)["sessionId"];
+  if (
+    typeof candidate !== "string" ||
+    candidate.length === ZERO ||
+    candidate.length > RELAY_WS_MAX_SESSION_ID_LENGTH
+  ) {
+    return null;
+  }
+  return candidate;
+}
+
 export function createCloudflareRuntime(): RelayRuntime<WebSocket> {
   return {
     createWebSocketPair(): readonly [WebSocket, WebSocket] {
@@ -122,6 +174,7 @@ export class RelaySession<TSocket extends RelayWebSocket = WebSocket> {
   private readonly runtime: RelayRuntime<TSocket>;
   private readonly pendingRequests = new Map<string, PendingRequest<TSocket>>();
   private readonly closedSockets = new WeakSet<TSocket>();
+  private activeSessionId: string | null = null;
 
   constructor(
     ctx: RelayDurableObjectState<TSocket>,
@@ -152,7 +205,7 @@ export class RelaySession<TSocket extends RelayWebSocket = WebSocket> {
       ) {
         return createUpgradeRequiredResponse();
       }
-      return this.handleWebSocketUpgrade();
+      return this.handleWebSocketUpgrade(request);
     }
 
     if (url.pathname === RELAY_ROUTE_MCP) {
@@ -294,7 +347,50 @@ export class RelaySession<TSocket extends RelayWebSocket = WebSocket> {
     }
   }
 
-  private handleWebSocketUpgrade(): Response {
+  private getActiveSessionId(): string | null {
+    const activeSocket = this.getActiveCliSocket();
+    if (activeSocket !== null) {
+      const attachedSessionId = readSocketSessionId(activeSocket);
+      if (attachedSessionId !== null) {
+        this.activeSessionId = attachedSessionId;
+        return attachedSessionId;
+      }
+    }
+    return this.activeSessionId;
+  }
+
+  private rejectStaleReconnect(): Response {
+    const [clientSocket, serverSocket] = this.runtime.createWebSocketPair();
+    this.ctx.acceptWebSocket(serverSocket, []);
+    this.closedSockets.add(serverSocket);
+    try {
+      serverSocket.close(
+        WS_CLOSE_REPLACED_BY_NEW_SESSION,
+        WS_CLOSE_REASON_REPLACED,
+      );
+    } catch {
+      return this.runtime.createUpgradeResponse(clientSocket, {
+        ...RELAY_SECURITY_HEADERS,
+      });
+    }
+    return this.runtime.createUpgradeResponse(clientSocket, {
+      ...RELAY_SECURITY_HEADERS,
+    });
+  }
+
+  private handleWebSocketUpgrade(request: Request): Response {
+    const incomingSessionId = readIncomingSessionId(request);
+    const isReconnect = isReconnectHeaderSet(request);
+    const currentSessionId = this.getActiveSessionId();
+
+    if (
+      isReconnect &&
+      currentSessionId !== null &&
+      incomingSessionId !== currentSessionId
+    ) {
+      return this.rejectStaleReconnect();
+    }
+
     const existingSockets = this.ctx.getWebSockets(RELAY_WS_TAG_CLI);
     for (const oldSocket of existingSockets) {
       this.closedSockets.add(oldSocket);
@@ -313,6 +409,20 @@ export class RelaySession<TSocket extends RelayWebSocket = WebSocket> {
 
     const [clientSocket, serverSocket] = this.runtime.createWebSocketPair();
     this.ctx.acceptWebSocket(serverSocket, [RELAY_WS_TAG_CLI]);
+    const effectiveSessionId =
+      incomingSessionId ?? this.runtime.createRequestId();
+    const attachment: CliSessionAttachment = {
+      sessionId: effectiveSessionId,
+    };
+    if (typeof serverSocket.serializeAttachment === "function") {
+      try {
+        serverSocket.serializeAttachment(attachment);
+      } catch {
+        this.activeSessionId = effectiveSessionId;
+      }
+    }
+    this.activeSessionId = effectiveSessionId;
+
     return this.runtime.createUpgradeResponse(clientSocket, {
       ...RELAY_SECURITY_HEADERS,
     });

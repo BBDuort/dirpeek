@@ -39,6 +39,7 @@ export interface JsonSchemaProperty {
   minimum?: number;
   maximum?: number;
   minLength?: number;
+  maxLength?: number;
   minItems?: number;
   maxItems?: number;
   items?: JsonSchemaProperty | JsonSchemaObject;
@@ -95,7 +96,40 @@ export interface TreeToolInput {
   subpath?: string;
   depth?: number;
   maxEntries?: number;
+  includeStats?: boolean;
+  includeGit?: boolean;
 }
+
+export interface TreeGitStatusEntry {
+  status: string;
+  path: string;
+  previousPath?: string;
+}
+
+export interface TreeGitCommitSummary {
+  hash: string;
+  subject: string;
+}
+
+export type TreeGitInfo =
+  | {
+      isGitRepository: false;
+    }
+  | {
+      isGitRepository: true;
+      branch: string | null;
+      head: string | null;
+      detached: boolean;
+      statusEntries: readonly TreeGitStatusEntry[];
+      diffStat: string;
+      recentCommits: readonly TreeGitCommitSummary[];
+      excludedStatusEntries: number;
+      truncated: boolean;
+      incomplete?: boolean;
+      statusUnavailable?: boolean;
+      diffStatUnavailable?: boolean;
+      recentCommitsUnavailable?: boolean;
+    };
 
 export interface TreeToolOutput {
   root: string;
@@ -103,6 +137,7 @@ export interface TreeToolOutput {
   entryCount: number;
   truncated: boolean;
   byteLength: number;
+  git?: TreeGitInfo;
 }
 
 export type SearchMode = "literal" | "regex";
@@ -111,25 +146,34 @@ export interface SearchToolInput {
   pattern: string;
   mode?: SearchMode;
   subpath?: string;
+  glob?: string;
+  filesOnly?: boolean;
   contextLines?: number;
   maxHits?: number;
 }
 
-export interface SearchContextLine {
-  lineNumber: number;
-  text: string;
+export interface SearchHunk {
+  startLine: number;
+  endLine: number;
+  matchLines: readonly number[];
+  content: string;
+  lineTruncated?: boolean;
 }
 
-export interface SearchHit {
+export interface SearchFileMatches {
   path: string;
-  lineNumber: number;
-  lineText: string;
-  before: readonly SearchContextLine[];
-  after: readonly SearchContextLine[];
+  hunks: readonly SearchHunk[];
+}
+
+export interface SearchFileSummary {
+  path: string;
+  matchCount: number;
+  firstLineNumber: number;
 }
 
 export interface SearchToolOutput {
-  hits: readonly SearchHit[];
+  matches: readonly SearchFileMatches[];
+  files?: readonly SearchFileSummary[];
   hitCount: number;
   scannedFiles: number;
   truncated: boolean;
@@ -153,6 +197,8 @@ export interface ReadLinesItemOutput {
   totalLines: number;
   content: string;
   truncated: boolean;
+  lineTruncated?: boolean;
+  oversizedLines?: readonly number[];
   nextStartLine?: number;
 }
 
@@ -165,6 +211,8 @@ export interface ReadLinesToolOutput {
 
 export interface GitDiffToolInput {
   staged?: boolean;
+  baseRef?: string;
+  statOnly?: boolean;
   paths?: readonly string[];
   maxBytes?: number;
 }
@@ -172,9 +220,64 @@ export interface GitDiffToolInput {
 export interface GitDiffToolOutput {
   isGitRepository: boolean;
   staged: boolean;
+  baseRef?: string;
+  statOnly?: boolean;
   diff: string;
   truncated: boolean;
   byteLength: number;
   excludedFiles: number;
+  untrackedFiles?: readonly string[];
   message?: string;
+}
+
+export type OutlineLanguage =
+  | "typescript"
+  | "javascript"
+  | "python"
+  | "rust"
+  | "luau"
+  | "go"
+  | "c"
+  | "cpp";
+
+export type OutlineSymbolKind =
+  | "function"
+  | "method"
+  | "class"
+  | "interface"
+  | "type"
+  | "struct"
+  | "enum"
+  | "trait"
+  | "impl"
+  | "namespace";
+
+export interface OutlineToolInput {
+  subpath?: string;
+  glob?: string;
+  maxFiles?: number;
+}
+
+export interface OutlineSymbol {
+  name: string;
+  kind: OutlineSymbolKind;
+  signature: string;
+  line: number;
+  endLine?: number;
+  parent?: string;
+}
+
+export interface OutlineFileResult {
+  path: string;
+  language: OutlineLanguage;
+  symbols: readonly OutlineSymbol[];
+  truncated: boolean;
+}
+
+export interface OutlineToolOutput {
+  files: readonly OutlineFileResult[];
+  fileCount: number;
+  skippedFiles: number;
+  truncated: boolean;
+  byteLength: number;
 }

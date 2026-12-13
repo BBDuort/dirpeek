@@ -1,16 +1,19 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { RELAY_SECRET_ENV_VAR } from "@dirpeek/shared";
 import {
+  ensureConfigDir,
   generateRelaySecret,
+  isOwnedConfigDir,
   loadStoredConfig,
   resolveConfigFilePath,
   resolveEffectiveConfig,
   saveStoredConfig,
 } from "../src/cli/config.js";
 import {
+  CONFIG_DIR_MODE,
   CONFIG_DIR_NAME,
   CONFIG_FILE_MODE,
   CONFIG_FILE_NAME,
@@ -33,6 +36,9 @@ const SAMPLE_RELAY_URL = "https://dirpeek-relay.example.workers.dev";
 const OVERRIDE_RELAY_URL = "http://127.0.0.1:8787";
 const SAMPLE_SECRET = "config-test-secret-0123456789abcdef";
 const OVERRIDE_SECRET = "override-secret-fedcba9876543210";
+const PASTED_MCP_TOKEN = "pasted-mcp-secret-token-never-echo";
+const SAMPLE_ACCOUNT_ID = "0123456789abcdef0123456789abcdef";
+const SAMPLE_WORKER_NAME = "dirpeek-relay";
 
 const tempDirs: string[] = [];
 
@@ -241,5 +247,96 @@ describe("CLI sticky configuration", () => {
       secret: SAMPLE_SECRET,
       configPath: path.resolve(configPath),
     });
+  });
+
+  it("rejects credential-bearing /mcp/<secret> URLs without echoing the token and preserves optional target metadata", async () => {
+    const dir = await makeTempDir();
+    const configPath = path.join(dir, CONFIG_FILE_NAME);
+
+    let caughtError: unknown;
+    try {
+      await saveStoredConfig(configPath, {
+        relayUrl: `${SAMPLE_RELAY_URL}/mcp/${PASTED_MCP_TOKEN}`,
+        secret: SAMPLE_SECRET,
+      });
+    } catch (error) {
+      caughtError = error;
+    }
+    expect(caughtError).toBeInstanceOf(CliConfigError);
+    expect((caughtError as Error).message).toContain("/mcp");
+    expect((caughtError as Error).message).not.toContain(PASTED_MCP_TOKEN);
+
+    const savedWithMetadata = await saveStoredConfig(configPath, {
+      relayUrl: SAMPLE_RELAY_URL,
+      secret: SAMPLE_SECRET,
+      workerName: SAMPLE_WORKER_NAME,
+      accountId: SAMPLE_ACCOUNT_ID.toUpperCase(),
+    });
+    expect(savedWithMetadata).toEqual({
+      relayUrl: SAMPLE_RELAY_URL,
+      secret: SAMPLE_SECRET,
+      workerName: SAMPLE_WORKER_NAME,
+      accountId: SAMPLE_ACCOUNT_ID,
+    });
+    expect(await loadStoredConfig(configPath)).toEqual(savedWithMetadata);
+
+    await fs.writeFile(
+      configPath,
+      JSON.stringify({ relayUrl: SAMPLE_RELAY_URL, secret: SAMPLE_SECRET }),
+      UTF8_ENCODING,
+    );
+    expect(await loadStoredConfig(configPath)).toEqual({
+      relayUrl: SAMPLE_RELAY_URL,
+      secret: SAMPLE_SECRET,
+    });
+  });
+
+  it("does not chmod pre-existing parent directories outside dirpeek config dir on POSIX", async () => {
+    const existingParent = await makeTempDir();
+    const newNestedDir = path.join(existingParent, "newly-created-dir");
+    const defaultOwnedDir = path.join(existingParent, CONFIG_DIR_NAME);
+    await fs.mkdir(defaultOwnedDir, { recursive: true });
+
+    const chmodSpy = vi.spyOn(fs, "chmod").mockResolvedValue(undefined);
+    try {
+      await ensureConfigDir(existingParent, LINUX_PLATFORM);
+      expect(chmodSpy).not.toHaveBeenCalledWith(existingParent, CONFIG_DIR_MODE);
+
+      const customConfigPath = path.join(existingParent, "custom-config.json");
+      await saveStoredConfig(
+        customConfigPath,
+        { relayUrl: SAMPLE_RELAY_URL, secret: SAMPLE_SECRET },
+        LINUX_PLATFORM,
+      );
+      expect(chmodSpy).not.toHaveBeenCalledWith(existingParent, CONFIG_DIR_MODE);
+
+      await ensureConfigDir(newNestedDir, LINUX_PLATFORM);
+      expect(chmodSpy).toHaveBeenCalledWith(newNestedDir, CONFIG_DIR_MODE);
+
+      expect(
+        isOwnedConfigDir(existingParent, {
+          env: {
+            [ENV_VAR_XDG_CONFIG_HOME]: existingParent,
+            [ENV_VAR_CONFIG]: customConfigPath,
+          },
+          platform: LINUX_PLATFORM,
+          homeDir: existingParent,
+        }),
+      ).toBe(false);
+      expect(
+        isOwnedConfigDir(defaultOwnedDir, {
+          env: { [ENV_VAR_XDG_CONFIG_HOME]: existingParent },
+          platform: LINUX_PLATFORM,
+          homeDir: existingParent,
+        }),
+      ).toBe(true);
+
+      await ensureConfigDir(defaultOwnedDir, LINUX_PLATFORM, {
+        ownedByDirpeek: true,
+      });
+      expect(chmodSpy).toHaveBeenCalledWith(defaultOwnedDir, CONFIG_DIR_MODE);
+    } finally {
+      chmodSpy.mockRestore();
+    }
   });
 });

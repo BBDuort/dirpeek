@@ -5,12 +5,15 @@ import {
   HEADER_AUTHORIZATION,
   HEADER_CACHE_CONTROL,
   HEADER_CONTENT_TYPE,
+  HEADER_DIRPEEK_RECONNECT,
+  HEADER_DIRPEEK_SESSION_ID,
   HEADER_UPGRADE,
   HEADER_X_ROBOTS_TAG,
   RELAY_DO_SINGLETON_NAME,
   RELAY_ROUTE_MCP,
   RELAY_ROUTE_WS,
   RELAY_SECRET_ENV_VAR,
+  RELAY_WS_RECONNECT_HEADER_VALUE,
   WEBSOCKET_UPGRADE_VALUE,
   X_ROBOTS_TAG_NOINDEX,
 } from "@dirpeek/shared";
@@ -60,6 +63,7 @@ export class FakeWebSocket implements RelayWebSocket {
   readonly closeCalls: CloseCall[] = [];
   throwOnSend = false;
   peer: FakeWebSocket | null = null;
+  private serializedAttachment: string | null = null;
 
   send(message: string | ArrayBuffer): void {
     if (this.throwOnSend || this.readyState !== WS_READY_STATE_OPEN) {
@@ -71,6 +75,17 @@ export class FakeWebSocket implements RelayWebSocket {
   close(code?: number, reason?: string): void {
     this.closeCalls.push({ code, reason });
     this.readyState = WS_READY_STATE_CLOSED;
+  }
+
+  serializeAttachment(attachment: unknown): void {
+    this.serializedAttachment = JSON.stringify(attachment);
+  }
+
+  deserializeAttachment(): unknown {
+    if (this.serializedAttachment === null) {
+      return null;
+    }
+    return JSON.parse(this.serializedAttachment) as unknown;
   }
 }
 
@@ -158,6 +173,12 @@ export class FakeRelayRuntime implements RelayRuntime<FakeWebSocket> {
   }
 }
 
+export interface ConnectCliOptions {
+  readonly secret?: string;
+  readonly sessionId?: string;
+  readonly reconnect?: boolean;
+}
+
 export interface RelayTestHarness {
   readonly env: RelayEnv;
   readonly state: FakeDurableObjectState;
@@ -167,7 +188,7 @@ export interface RelayTestHarness {
   getDurableObject(): DirpeekRelayDurableObject;
   simulateHibernation(): DirpeekRelayDurableObject;
   dispatch(request: Request): Promise<Response>;
-  connectCli(secret?: string): Promise<{
+  connectCli(secretOrOptions?: string | ConnectCliOptions): Promise<{
     readonly response: FakeUpgradeResponse;
     readonly clientSocket: FakeWebSocket;
     readonly serverSocket: FakeWebSocket;
@@ -263,13 +284,25 @@ export function createRelayHarness(
       return currentDurableObject;
     },
     dispatch,
-    async connectCli(authSecret: string = secret ?? TEST_SECRET) {
+    async connectCli(secretOrOptions?: string | ConnectCliOptions) {
+      const normalizedOptions: ConnectCliOptions =
+        typeof secretOrOptions === "string"
+          ? { secret: secretOrOptions }
+          : (secretOrOptions ?? {});
+      const authSecret = normalizedOptions.secret ?? secret ?? TEST_SECRET;
+      const headers: Record<string, string> = {
+        [HEADER_AUTHORIZATION]: `${AUTH_BEARER_PREFIX}${authSecret}`,
+        [HEADER_UPGRADE]: WEBSOCKET_UPGRADE_VALUE,
+        ...(normalizedOptions.sessionId !== undefined
+          ? { [HEADER_DIRPEEK_SESSION_ID]: normalizedOptions.sessionId }
+          : {}),
+        ...(normalizedOptions.reconnect === true
+          ? { [HEADER_DIRPEEK_RECONNECT]: RELAY_WS_RECONNECT_HEADER_VALUE }
+          : {}),
+      };
       const wsRequest = new Request(`${TEST_ORIGIN}${RELAY_ROUTE_WS}`, {
         method: HTTP_METHOD_GET,
-        headers: {
-          [HEADER_AUTHORIZATION]: `${AUTH_BEARER_PREFIX}${authSecret}`,
-          [HEADER_UPGRADE]: WEBSOCKET_UPGRADE_VALUE,
-        },
+        headers,
       });
       const response = (await dispatch(
         wsRequest,

@@ -3,7 +3,11 @@ import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { ensureConfigDir, resolveConfigDirPath } from "../cli/config.js";
+import {
+  ensureConfigDir,
+  isOwnedConfigDir,
+  resolveConfigDirPath,
+} from "../cli/config.js";
 import {
   CLI_EXIT_OK,
   CLI_TEMP_FILE_RANDOM_BYTES,
@@ -47,6 +51,7 @@ import {
   ERROR_MESSAGE_CLOUDFLARED_DOWNLOAD_TOO_LARGE,
   ERROR_MESSAGE_CLOUDFLARED_EMPTY_DOWNLOAD,
   ERROR_MESSAGE_CLOUDFLARED_EXTRACT_FAILED,
+  ERROR_MESSAGE_CLOUDFLARED_UPDATE_WITH_ENV_OVERRIDE,
   FETCH_REDIRECT_FOLLOW,
   SIGNAL_SIGKILL,
   TAR_COMMAND,
@@ -372,8 +377,12 @@ export async function ensureCloudflared(
   const configDir =
     options.configDir ?? resolveConfigDirPath({ env, platform, homeDir });
 
+  const forceUpdate = options.forceUpdate ?? false;
   const envOverride = getTrimmedEnvValue(env, ENV_VAR_CLOUDFLARED_PATH);
   if (envOverride !== undefined) {
+    if (forceUpdate) {
+      throw new CliConfigError(ERROR_MESSAGE_CLOUDFLARED_UPDATE_WITH_ENV_OVERRIDE);
+    }
     const resolvedOverride = path.resolve(envOverride);
     if (!(await isExistingFile(resolvedOverride))) {
       throw new CliConfigError(
@@ -392,7 +401,7 @@ export async function ensureCloudflared(
     homeDir,
     configDir,
   });
-  if (await isExistingFile(managedPath)) {
+  if (!forceUpdate && (await isExistingFile(managedPath))) {
     return {
       binaryPath: managedPath,
       source: "managed",
@@ -401,7 +410,7 @@ export async function ensureCloudflared(
 
   const binaryName = getCloudflaredBinaryName(platform);
   const probeSystemPath = options.probeSystemPath ?? probeCloudflaredOnPath;
-  if (await probeSystemPath(binaryName, env)) {
+  if (!forceUpdate && (await probeSystemPath(binaryName, env))) {
     return {
       binaryPath: binaryName,
       source: "path",
@@ -414,11 +423,20 @@ export async function ensureCloudflared(
   const downloadTimeoutMs =
     options.downloadTimeoutMs ?? CLOUDFLARED_DOWNLOAD_TIMEOUT_MS;
 
-  await ensureConfigDir(configDir, platform);
+  const ownedByDirpeek = isOwnedConfigDir(configDir, {
+    env,
+    platform,
+    homeDir,
+  });
+  await ensureConfigDir(configDir, platform, { ownedByDirpeek });
   const binDir = path.dirname(managedPath);
-  await ensureConfigDir(binDir, platform);
+  await ensureConfigDir(binDir, platform, { ownedByDirpeek });
 
-  options.onStatus?.(`Downloading cloudflared into ${managedPath}...`);
+  options.onStatus?.(
+    forceUpdate
+      ? `Updating cloudflared into ${managedPath}...`
+      : `Downloading cloudflared into ${managedPath}...`,
+  );
 
   const suffix = crypto
     .randomBytes(CLI_TEMP_FILE_RANDOM_BYTES)

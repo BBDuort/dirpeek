@@ -7,6 +7,8 @@ export const RELAY_SECRET_ENV_VAR = "DIRPEEK_SECRET";
 export const HEADER_AUTHORIZATION = "Authorization";
 export const HEADER_CONTENT_TYPE = "Content-Type";
 export const HEADER_UPGRADE = "Upgrade";
+export const HEADER_DIRPEEK_SESSION_ID = "X-Dirpeek-Session-Id";
+export const HEADER_DIRPEEK_RECONNECT = "X-Dirpeek-Reconnect";
 export const HEADER_CACHE_CONTROL = "Cache-Control";
 export const HEADER_X_ROBOTS_TAG = "X-Robots-Tag";
 export const HEADER_ACCESS_CONTROL_ALLOW_ORIGIN = "Access-Control-Allow-Origin";
@@ -16,7 +18,12 @@ export const HEADER_ACCESS_CONTROL_MAX_AGE = "Access-Control-Max-Age";
 
 export const AUTH_BEARER_PREFIX = "Bearer ";
 export const CONTENT_TYPE_JSON = "application/json; charset=utf-8";
+export const CONTENT_TYPE_JSON_MEDIA = "application/json";
+export const CONTENT_TYPE_PARAM_SEPARATOR = ";";
+export const UTF8_DECODER_ENCODING = "utf-8";
 export const WEBSOCKET_UPGRADE_VALUE = "websocket";
+export const RELAY_WS_RECONNECT_HEADER_VALUE = "1";
+export const RELAY_WS_MAX_SESSION_ID_LENGTH = 128;
 
 export const CACHE_CONTROL_NO_STORE = "no-store";
 export const X_ROBOTS_TAG_NOINDEX = "noindex, nofollow, noarchive";
@@ -34,6 +41,8 @@ export const CORS_MAX_AGE_SECONDS = 86400;
 export const RELAY_REQUEST_TIMEOUT_MS = 15000;
 export const MAX_RELAY_PAYLOAD_BYTES = 262144;
 export const RELAY_WS_HEARTBEAT_INTERVAL_MS = 30000;
+export const RELAY_WS_PONG_TIMEOUT_MS = 10000;
+export const RELAY_WS_HANDSHAKE_TIMEOUT_MS = 10000;
 export const RELAY_WS_PING_MESSAGE = "ping";
 export const RELAY_WS_PONG_MESSAGE = "pong";
 
@@ -54,3 +63,8 @@ export const RELAY_ENVELOPE_ERROR = "relay_error";
 
 export const RELAY_DO_SINGLETON_NAME = "default";
 export const RELAY_WS_TAG_CLI = "cli";
+
+export const ERROR_MESSAGE_UNSUPPORTED_MEDIA_TYPE =
+  "Content-Type must be application/json";
+export const ERROR_MESSAGE_PARSE_ERROR = "Parse error";
+export const ERROR_MESSAGE_INVALID_REQUEST = "Invalid Request";

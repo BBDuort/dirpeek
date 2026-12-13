@@ -1,21 +1,19 @@
 import {
+  ERROR_MESSAGE_UNSUPPORTED_MEDIA_TYPE,
+  HEADER_CONTENT_TYPE,
   HTTP_STATUS_BAD_REQUEST,
   HTTP_STATUS_PAYLOAD_TOO_LARGE,
+  HTTP_STATUS_UNSUPPORTED_MEDIA_TYPE,
   INVALID_REQUEST,
-  JSON_RPC_VERSION,
+  isJsonContentTypeHeader,
   MAX_RELAY_PAYLOAD_BYTES,
-  PARSE_ERROR,
-  type JsonRpcId,
+  parseJsonRpcRequestBytes,
   type JsonRpcRequest,
 } from "@dirpeek/shared";
 import {
   CONTENT_LENGTH_PATTERN,
-  ERROR_MESSAGE_INVALID_REQUEST,
-  ERROR_MESSAGE_PARSE_ERROR,
   ERROR_MESSAGE_PAYLOAD_TOO_LARGE,
   HEADER_CONTENT_LENGTH,
-  ONE,
-  UTF8_ENCODING,
   ZERO,
 } from "./constants.js";
 import { createMcpJsonRpcErrorResponse } from "./responses.js";
@@ -23,18 +21,6 @@ import { createMcpJsonRpcErrorResponse } from "./responses.js";
 export type McpPayloadResult =
   | { readonly ok: true; readonly request: JsonRpcRequest }
   | { readonly ok: false; readonly response: Response };
-
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function isValidJsonRpcId(value: unknown): value is JsonRpcId {
-  return (
-    value === null ||
-    typeof value === "string" ||
-    (typeof value === "number" && Number.isFinite(value))
-  );
-}
 
 function exceedsDeclaredContentLength(
   request: Request,
@@ -103,6 +89,18 @@ export async function readBoundedBodyBytes(
 export async function parseAndValidateMcpRequest(
   request: Request,
 ): Promise<McpPayloadResult> {
+  if (!isJsonContentTypeHeader(request.headers.get(HEADER_CONTENT_TYPE))) {
+    return {
+      ok: false,
+      response: createMcpJsonRpcErrorResponse(
+        null,
+        INVALID_REQUEST,
+        ERROR_MESSAGE_UNSUPPORTED_MEDIA_TYPE,
+        HTTP_STATUS_UNSUPPORTED_MEDIA_TYPE,
+      ),
+    };
+  }
+
   const bodyBytes = await readBoundedBodyBytes(
     request,
     MAX_RELAY_PAYLOAD_BYTES,
@@ -119,102 +117,21 @@ export async function parseAndValidateMcpRequest(
     };
   }
 
-  let parsedValue: unknown;
-  try {
-    const decoder = new TextDecoder(UTF8_ENCODING, {
-      fatal: true,
-      ignoreBOM: false,
-    });
-    const bodyText = decoder.decode(bodyBytes);
-    parsedValue = JSON.parse(bodyText);
-  } catch {
+  const parsed = parseJsonRpcRequestBytes(bodyBytes);
+  if (!parsed.ok) {
     return {
       ok: false,
       response: createMcpJsonRpcErrorResponse(
-        null,
-        PARSE_ERROR,
-        ERROR_MESSAGE_PARSE_ERROR,
+        parsed.id,
+        parsed.code,
+        parsed.message,
         HTTP_STATUS_BAD_REQUEST,
       ),
     };
   }
-
-  if (!isPlainRecord(parsedValue)) {
-    return {
-      ok: false,
-      response: createMcpJsonRpcErrorResponse(
-        null,
-        INVALID_REQUEST,
-        ERROR_MESSAGE_INVALID_REQUEST,
-        HTTP_STATUS_BAD_REQUEST,
-      ),
-    };
-  }
-
-  const hasIdKey = Object.prototype.hasOwnProperty.call(parsedValue, "id");
-  const rawId = parsedValue["id"];
-  const candidateId: JsonRpcId =
-    hasIdKey && isValidJsonRpcId(rawId) ? rawId : null;
-
-  if (parsedValue["jsonrpc"] !== JSON_RPC_VERSION) {
-    return {
-      ok: false,
-      response: createMcpJsonRpcErrorResponse(
-        candidateId,
-        INVALID_REQUEST,
-        ERROR_MESSAGE_INVALID_REQUEST,
-        HTTP_STATUS_BAD_REQUEST,
-      ),
-    };
-  }
-
-  const method = parsedValue["method"];
-  if (typeof method !== "string" || method.length < ONE) {
-    return {
-      ok: false,
-      response: createMcpJsonRpcErrorResponse(
-        candidateId,
-        INVALID_REQUEST,
-        ERROR_MESSAGE_INVALID_REQUEST,
-        HTTP_STATUS_BAD_REQUEST,
-      ),
-    };
-  }
-
-  if (hasIdKey && rawId !== undefined && !isValidJsonRpcId(rawId)) {
-    return {
-      ok: false,
-      response: createMcpJsonRpcErrorResponse(
-        null,
-        INVALID_REQUEST,
-        ERROR_MESSAGE_INVALID_REQUEST,
-        HTTP_STATUS_BAD_REQUEST,
-      ),
-    };
-  }
-
-  const params = parsedValue["params"];
-  if (params !== undefined && !isPlainRecord(params)) {
-    return {
-      ok: false,
-      response: createMcpJsonRpcErrorResponse(
-        candidateId,
-        INVALID_REQUEST,
-        ERROR_MESSAGE_INVALID_REQUEST,
-        HTTP_STATUS_BAD_REQUEST,
-      ),
-    };
-  }
-
-  const validated: JsonRpcRequest = {
-    jsonrpc: JSON_RPC_VERSION,
-    ...(hasIdKey && rawId !== undefined ? { id: rawId as JsonRpcId } : {}),
-    method,
-    ...(params !== undefined ? { params } : {}),
-  };
 
   return {
     ok: true,
-    request: validated,
+    request: parsed.request,
   };
 }

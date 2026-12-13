@@ -25,8 +25,6 @@ export const PATH_SEPARATOR = "/";
 export const INTERNAL_RELAY_MCP_URL = "https://relay.internal/mcp";
 export const CONTENT_LENGTH_PATTERN = /^\d+$/;
 
-export const ERROR_MESSAGE_PARSE_ERROR = "Parse error";
-export const ERROR_MESSAGE_INVALID_REQUEST = "Invalid Request";
 export const ERROR_MESSAGE_PAYLOAD_TOO_LARGE =
   "Payload exceeds maximum allowed size";
 export const ERROR_MESSAGE_WORKSPACE_OFFLINE = "Workspace offline";

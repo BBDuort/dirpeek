@@ -2,6 +2,11 @@ import path from "node:path";
 import { NEWLINE_CHAR, ZERO } from "../constants.js";
 import { createMcpDispatcher, type McpDispatcher } from "../mcp/dispatcher.js";
 import { createRelayClient } from "../relay/client.js";
+import {
+  buildRelayMcpEndpointShape,
+  buildRelayStickyMcpUrl,
+} from "../relay/url.js";
+import { copyTextToClipboard } from "./clipboard.js";
 import { resolveEffectiveConfig } from "./config.js";
 import {
   CLI_EXIT_ERROR,
@@ -10,10 +15,12 @@ import {
   SIGNAL_SIGINT,
   SIGNAL_SIGTERM,
   STATUS_LABEL_CONNECTED,
+  STATUS_LABEL_COPY,
   STATUS_LABEL_DISCONNECTED,
   STATUS_LABEL_ERROR,
   STATUS_LABEL_RECONNECT,
   STATUS_LABEL_REPLACED,
+  STATUS_LABEL_REVEAL,
   STATUS_LABEL_UNLATCH,
 } from "./constants.js";
 import { CliConfigError } from "./errors.js";
@@ -23,8 +30,10 @@ import {
   formatStatusLine,
   redactSecretFromText,
 } from "./format.js";
+import { attachSessionHotkeys } from "./sessionHotkeys.js";
 import type {
   CliIo,
+  ClipboardCopier,
   LatchCommandOptions,
   RelayClientFactory,
   ResolvedDirpeekConfig,
@@ -41,6 +50,7 @@ export interface RunLatchCommandParams {
   readonly registerSignalHandlers: SignalRegistrar;
   readonly config?: ResolvedDirpeekConfig;
   readonly createRelayClient?: RelayClientFactory;
+  readonly copyToClipboard?: ClipboardCopier;
 }
 
 function writeLine(stream: NodeJS.WritableStream, line: string): void {
@@ -79,17 +89,22 @@ export async function runLatchCommand(
 
   const dispatcher = await createDispatcherForTarget(targetDirectory);
   const buildRelayClient = params.createRelayClient ?? createRelayClient;
+  const copyToClipboard = params.copyToClipboard ?? copyTextToClipboard;
+  const stickyMcpUrl = buildRelayStickyMcpUrl(config.relayUrl, config.secret);
+  const mcpShape = buildRelayMcpEndpointShape(config.relayUrl);
 
   return await new Promise<number>((resolve) => {
     let finished = false;
     let shuttingDown = false;
     let unsubscribeSignals: () => void = () => undefined;
+    let detachHotkeys: () => void = () => undefined;
 
     const finish = (exitCode: number): void => {
       if (finished) {
         return;
       }
       finished = true;
+      detachHotkeys();
       unsubscribeSignals();
       resolve(exitCode);
     };
@@ -152,6 +167,19 @@ export async function runLatchCommand(
         );
         finish(CLI_EXIT_ERROR);
       },
+      onRelayNotFound: (info) => {
+        if (shuttingDown || finished) {
+          return;
+        }
+        writeLine(
+          params.io.stderr,
+          formatStatusLine(
+            STATUS_LABEL_ERROR,
+            `${info.message}. Your Cloudflare relay Worker was not found — run "dirpeek perma reset" followed by "dirpeek perma" (or "dirpeek init").`,
+          ),
+        );
+        finish(CLI_EXIT_ERROR);
+      },
       onError: (error) => {
         if (shuttingDown || finished) {
           return;
@@ -166,20 +194,12 @@ export async function runLatchCommand(
       },
     });
 
-    writeLine(
-      params.io.stdout,
-      formatStartupBanner({
-        canonicalRoot: dispatcher.canonicalRoot,
-        relayUrl: config.relayUrl,
-        wsUrl: client.wsUrl,
-      }),
-    );
-
-    unsubscribeSignals = params.registerSignalHandlers((signal) => {
+    const triggerCleanShutdown = (signal: NodeJS.Signals): void => {
       if (shuttingDown || finished) {
         return;
       }
       shuttingDown = true;
+      detachHotkeys();
       writeLine(
         params.io.stdout,
         formatStatusLine(
@@ -194,7 +214,68 @@ export async function runLatchCommand(
         );
         finish(CLI_EXIT_OK);
       });
-    });
+    };
+
+    writeLine(
+      params.io.stdout,
+      formatStartupBanner({
+        canonicalRoot: dispatcher.canonicalRoot,
+        relayUrl: config.relayUrl,
+        wsUrl: client.wsUrl,
+      }),
+    );
+
+    unsubscribeSignals = params.registerSignalHandlers(triggerCleanShutdown);
+
+    if (params.io.isInteractive) {
+      detachHotkeys = attachSessionHotkeys({
+        stdin: params.io.stdin,
+        onCopy: () => {
+          if (shuttingDown || finished) {
+            return;
+          }
+          void copyToClipboard(stickyMcpUrl, {
+            platform: params.platform,
+            env: params.env,
+          })
+            .catch(() => ({ copied: false }))
+            .then((result) => {
+              if (shuttingDown || finished) {
+                return;
+              }
+              if (result.copied) {
+                writeLine(
+                  params.io.stdout,
+                  formatStatusLine(
+                    STATUS_LABEL_COPY,
+                    `Copied sticky MCP URL (${mcpShape}) to clipboard.`,
+                  ),
+                );
+                return;
+              }
+              writeLine(
+                params.io.stdout,
+                formatStatusLine(
+                  STATUS_LABEL_COPY,
+                  "Clipboard unavailable on this system. Press [r] to reveal the full URL.",
+                ),
+              );
+            });
+        },
+        onReveal: () => {
+          if (shuttingDown || finished) {
+            return;
+          }
+          writeLine(
+            params.io.stdout,
+            formatStatusLine(STATUS_LABEL_REVEAL, stickyMcpUrl),
+          );
+        },
+        onInterrupt: () => {
+          triggerCleanShutdown(SIGNAL_SIGINT);
+        },
+      });
+    }
 
     client.start();
   });

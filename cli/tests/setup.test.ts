@@ -47,6 +47,7 @@ import {
   CLIPBOARD_CMD_WL_COPY,
   CLIPBOARD_CMD_XCLIP,
   CLIPBOARD_CMD_XSEL,
+  RELAY_WORKER_NAME,
   WRANGLER_CONFIG_FILE_NAME,
   WRANGLER_SUBCOMMAND_DEPLOY,
   WRANGLER_SUBCOMMAND_LOGIN,
@@ -62,7 +63,9 @@ import type {
 } from "../src/cli/types.js";
 import {
   extractWorkersDevUrl,
+  extractWranglerAccountIds,
   isWranglerAuthenticated,
+  isWranglerWorkerNotFound,
 } from "../src/cli/wranglerOutput.js";
 import { resolveWranglerEntrypoint } from "../src/cli/wranglerRunner.js";
 import { NEWLINE_CHAR, ONE, UTF8_ENCODING, ZERO } from "../src/constants.js";
@@ -72,6 +75,8 @@ const SAMPLE_RELAY_URL = "https://dirpeek-relay.alice-dev.workers.dev";
 const SAMPLE_SECRET =
   "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90";
 const SAMPLE_STICKY_URL = `${SAMPLE_RELAY_URL}/mcp/${SAMPLE_SECRET}`;
+const SAMPLE_ACCOUNT_ID = "0123456789abcdef0123456789abcdef";
+const OTHER_ACCOUNT_ID = "fedcba9876543210fedcba9876543210";
 const TWO = 2;
 const THREE = 3;
 const FOUR = 4;
@@ -162,7 +167,7 @@ afterEach(async () => {
 
 describe("setup and url argument parsing", () => {
   it("parses setup, url, and help flags cleanly", () => {
-    expect(parseCliArgs([COMMAND_SETUP])).toEqual({ kind: "setup" });
+    expect(parseCliArgs([COMMAND_SETUP])).toEqual({ kind: "setup", update: false });
     expect(parseCliArgs([COMMAND_SETUP, FLAG_HELP_LONG])).toEqual({
       kind: "setup_help",
     });
@@ -213,7 +218,7 @@ describe("setup and url argument parsing", () => {
     expect(
       await runCli([COMMAND_SETUP, FLAG_HELP_LONG], { io: setupIo.io }),
     ).toBe(CLI_EXIT_OK);
-    expect(setupIo.getStdout()).toContain("dirpeek setup [--help | -h]");
+    expect(setupIo.getStdout()).toContain("dirpeek setup [--update | --help | -h]");
 
     const urlIo = createCapturedIo(false);
     expect(await runCli([COMMAND_URL, FLAG_HELP_LONG], { io: urlIo.io })).toBe(
@@ -269,6 +274,65 @@ describe("Wrangler output parsing", () => {
         exitCode: CLI_EXIT_OK,
         stdout: "\u001b[33mYou are not authenticated. Please run `wrangler login`.\u001b[0m",
         stderr: "",
+      }),
+    ).toBe(false);
+  });
+
+  it("extracts Cloudflare account IDs from wrangler whoami output and enforces strict Worker-not-found matching", () => {
+    const tableOutput = [
+      "│ Account Name  │ Account ID                       │",
+      `│ Alice Account │ ${SAMPLE_ACCOUNT_ID} │`,
+      `│ Team Account  │ ${OTHER_ACCOUNT_ID.toUpperCase()} │`,
+    ].join(NEWLINE_CHAR);
+    expect(
+      extractWranglerAccountIds({
+        exitCode: CLI_EXIT_OK,
+        stdout: tableOutput,
+        stderr: "",
+      }),
+    ).toEqual([SAMPLE_ACCOUNT_ID, OTHER_ACCOUNT_ID]);
+
+    expect(
+      extractWranglerAccountIds({
+        exitCode: CLI_EXIT_OK,
+        stdout: `Account ID: ${SAMPLE_ACCOUNT_ID}`,
+        stderr: "",
+      }),
+    ).toEqual([SAMPLE_ACCOUNT_ID]);
+
+    expect(
+      isWranglerWorkerNotFound({
+        exitCode: CLI_EXIT_ERROR,
+        stdout: "",
+        stderr: "workers.api.error.script_not_found [code: 10007]",
+      }),
+    ).toBe(true);
+    expect(
+      isWranglerWorkerNotFound({
+        exitCode: CLI_EXIT_ERROR,
+        stdout: "",
+        stderr: 'Worker "dirpeek-relay" does not exist',
+      }),
+    ).toBe(true);
+    expect(
+      isWranglerWorkerNotFound({
+        exitCode: CLI_EXIT_ERROR,
+        stdout: "",
+        stderr: "Account not found",
+      }),
+    ).toBe(false);
+    expect(
+      isWranglerWorkerNotFound({
+        exitCode: CLI_EXIT_ERROR,
+        stdout: "",
+        stderr: "Config file not found",
+      }),
+    ).toBe(false);
+    expect(
+      isWranglerWorkerNotFound({
+        exitCode: CLI_EXIT_ERROR,
+        stdout: "",
+        stderr: "Could not find wrangler.toml",
       }),
     ).toBe(false);
   });
@@ -437,6 +501,45 @@ describe("preserved Cloudflare Wrangler setup module", () => {
     expect(saved).toEqual({
       relayUrl: SAMPLE_RELAY_URL,
       secret: SAMPLE_SECRET,
+      workerName: RELAY_WORKER_NAME,
+    });
+
+    const withAccountConfigPath = path.join(tempDir, "with-account-config.json");
+    const withAccountIo = createCapturedIo(true);
+    const withAccountExit = await invokeCloudflareSetup({
+      env: {
+        [ENV_VAR_CONFIG]: withAccountConfigPath,
+        [ENV_VAR_RELAY_DIR]: relayDir,
+      },
+      io: withAccountIo.io,
+      runWrangler: async (options) => {
+        if (options.args[ZERO] === WRANGLER_SUBCOMMAND_WHOAMI) {
+          return {
+            exitCode: CLI_EXIT_OK,
+            stdout: `│ Alice │ ${SAMPLE_ACCOUNT_ID} │`,
+            stderr: "",
+          };
+        }
+        if (options.args[ZERO] === WRANGLER_SUBCOMMAND_DEPLOY) {
+          return {
+            exitCode: CLI_EXIT_OK,
+            stdout: SAMPLE_RELAY_URL,
+            stderr: "",
+          };
+        }
+        return { exitCode: CLI_EXIT_OK, stdout: "ok", stderr: "" };
+      },
+      fetchImpl,
+      copyToClipboard: async () => ({ copied: true }),
+      generateSecret: () => SAMPLE_SECRET,
+      sleep: instantSleep,
+    });
+    expect(withAccountExit).toBe(CLI_EXIT_OK);
+    expect(await loadStoredConfig(withAccountConfigPath)).toEqual({
+      relayUrl: SAMPLE_RELAY_URL,
+      secret: SAMPLE_SECRET,
+      workerName: RELAY_WORKER_NAME,
+      accountId: SAMPLE_ACCOUNT_ID,
     });
 
     const stdout = captured.getStdout();

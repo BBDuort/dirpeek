@@ -39,6 +39,7 @@ import {
   RELAY_ROUTE_MCP,
   SERVER_NAME,
   TOOL_GIT_DIFF,
+  TOOL_OUTLINE,
   TOOL_READ_LINES,
   TOOL_SEARCH,
   TOOL_TREE,
@@ -478,6 +479,7 @@ describe("Local loopback Streamable HTTP MCP server", () => {
         TOOL_SEARCH,
         TOOL_READ_LINES,
         TOOL_GIT_DIFF,
+        TOOL_OUTLINE,
       ]);
 
       const treeRes = await postJson(

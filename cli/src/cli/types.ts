@@ -10,6 +10,8 @@ import type {
 export interface DirpeekConfig {
   readonly relayUrl: string;
   readonly secret: string;
+  readonly workerName?: string;
+  readonly accountId?: string;
 }
 
 export interface ResolvedDirpeekConfig extends DirpeekConfig {
@@ -25,6 +27,7 @@ export interface InitCommandOptions {
 
 export interface SetupCommandOptions {
   readonly kind: "setup";
+  readonly update: boolean;
 }
 
 export interface TempCommandOptions {
@@ -40,6 +43,15 @@ export interface PermaCommandOptions {
 
 export interface PermaResetCommandOptions {
   readonly kind: "perma_reset";
+  readonly yes: boolean;
+}
+
+export interface PermaUpdateCommandOptions {
+  readonly kind: "perma_update";
+}
+
+export interface PermaRotateCommandOptions {
+  readonly kind: "perma_rotate";
   readonly yes: boolean;
 }
 
@@ -63,6 +75,8 @@ export type ParsedCliCommand =
   | { readonly kind: "temp_help" }
   | { readonly kind: "perma_help" }
   | { readonly kind: "perma_reset_help" }
+  | { readonly kind: "perma_update_help" }
+  | { readonly kind: "perma_rotate_help" }
   | { readonly kind: "url_help" }
   | { readonly kind: "version" }
   | InitCommandOptions
@@ -70,6 +84,8 @@ export type ParsedCliCommand =
   | TempCommandOptions
   | PermaCommandOptions
   | PermaResetCommandOptions
+  | PermaUpdateCommandOptions
+  | PermaRotateCommandOptions
   | UrlCommandOptions;
 
 export interface CliIo {
@@ -121,6 +137,7 @@ export type FetchFunction = typeof fetch;
 export type SleepFunction = (ms: number) => Promise<void>;
 export type RelayClientFactory = (options: RelayClientOptions) => RelayClient;
 export type ConfirmResetFunction = () => Promise<boolean>;
+export type ConfirmRotateFunction = () => Promise<boolean>;
 
 export type SignalUnsubscribe = () => void;
 
@@ -139,6 +156,7 @@ export interface CliRunDependencies {
   readonly runWrangler?: WranglerRunner;
   readonly createRelayClient?: RelayClientFactory;
   readonly confirmReset?: ConfirmResetFunction;
+  readonly confirmRotate?: ConfirmRotateFunction;
   readonly ensureCloudflared?: EnsureCloudflaredFunction;
   readonly startQuickTunnel?: QuickTunnelRunner;
   readonly fetchImpl?: FetchFunction;

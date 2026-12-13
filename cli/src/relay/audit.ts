@@ -2,6 +2,7 @@ import {
   ALLOWED_TOOL_NAMES,
   MCP_METHOD_TOOLS_CALL,
   TOOL_GIT_DIFF,
+  TOOL_OUTLINE,
   TOOL_READ_LINES,
   TOOL_SEARCH,
   TOOL_TREE,
@@ -84,6 +85,12 @@ function summarizeToolArguments(
       ) {
         parts.push(`maxEntries=${args["maxEntries"]}`);
       }
+      if (args["includeStats"] === true) {
+        parts.push("includeStats=true");
+      }
+      if (args["includeGit"] === true) {
+        parts.push("includeGit=true");
+      }
       return parts.join(AUDIT_PART_SEPARATOR);
     }
 
@@ -95,6 +102,12 @@ function summarizeToolArguments(
       const parts: string[] = [`subpath=${subpath}`];
       if (args["mode"] === "literal" || args["mode"] === "regex") {
         parts.push(`mode=${args["mode"]}`);
+      }
+      if (typeof args["glob"] === "string" && args["glob"].length > ZERO) {
+        parts.push(`glob=${args["glob"]}`);
+      }
+      if (args["filesOnly"] === true) {
+        parts.push("filesOnly=true");
       }
       if (
         typeof args["maxHits"] === "number" &&
@@ -123,6 +136,12 @@ function summarizeToolArguments(
     case TOOL_GIT_DIFF: {
       const staged = args["staged"] === true;
       const parts: string[] = [`staged=${String(staged)}`];
+      if (typeof args["baseRef"] === "string" && args["baseRef"].length > ZERO) {
+        parts.push(`baseRef=${args["baseRef"]}`);
+      }
+      if (args["statOnly"] === true) {
+        parts.push("statOnly=true");
+      }
       const rawPaths = args["paths"];
       if (Array.isArray(rawPaths)) {
         const stringPaths = rawPaths.filter(
@@ -132,6 +151,24 @@ function summarizeToolArguments(
         if (stringPaths.length > ZERO) {
           parts.push(`paths=${summarizeStringList(stringPaths)}`);
         }
+      }
+      return parts.join(AUDIT_PART_SEPARATOR);
+    }
+
+    case TOOL_OUTLINE: {
+      const subpath =
+        typeof args["subpath"] === "string" && args["subpath"].length > ZERO
+          ? args["subpath"]
+          : ROOT_RELATIVE_PATH;
+      const parts: string[] = [`subpath=${subpath}`];
+      if (typeof args["glob"] === "string" && args["glob"].length > ZERO) {
+        parts.push(`glob=${args["glob"]}`);
+      }
+      if (
+        typeof args["maxFiles"] === "number" &&
+        Number.isInteger(args["maxFiles"])
+      ) {
+        parts.push(`maxFiles=${args["maxFiles"]}`);
       }
       return parts.join(AUDIT_PART_SEPARATOR);
     }

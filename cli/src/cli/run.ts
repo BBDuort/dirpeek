@@ -9,6 +9,8 @@ import {
   formatInitHelpText,
   formatPermaHelpText,
   formatPermaResetHelpText,
+  formatPermaRotateHelpText,
+  formatPermaUpdateHelpText,
   formatSetupHelpText,
   formatTempHelpText,
   formatUrlHelpText,
@@ -19,6 +21,8 @@ import { runInitCommand } from "./initCommand.js";
 import { createProcessSignalRegistrar } from "./latchCommand.js";
 import { runPermaCommand } from "./permaCommand.js";
 import { runPermaResetCommand } from "./permaResetCommand.js";
+import { runPermaRotateCommand } from "./permaRotateCommand.js";
+import { runPermaUpdateCommand } from "./permaUpdateCommand.js";
 import { runSetupCommand } from "./setupCommand.js";
 import { runTempCommand } from "./tempCommand.js";
 import type { CliIo, CliRunDependencies } from "./types.js";
@@ -89,6 +93,16 @@ export async function runCli(
         return CLI_EXIT_OK;
       }
 
+      case "perma_update_help": {
+        writeLine(io.stdout, formatPermaUpdateHelpText());
+        return CLI_EXIT_OK;
+      }
+
+      case "perma_rotate_help": {
+        writeLine(io.stdout, formatPermaRotateHelpText());
+        return CLI_EXIT_OK;
+      }
+
       case "url_help": {
         writeLine(io.stdout, formatUrlHelpText());
         return CLI_EXIT_OK;
@@ -116,6 +130,7 @@ export async function runCli(
           arch,
           homeDir,
           io,
+          forceUpdate: command.update,
           ...(deps.ensureCloudflared !== undefined
             ? { ensureCloudflared: deps.ensureCloudflared }
             : {}),
@@ -193,6 +208,42 @@ export async function runCli(
             : {}),
           ...(deps.confirmReset !== undefined
             ? { confirmReset: deps.confirmReset }
+            : {}),
+        });
+      }
+
+      case "perma_update": {
+        return await runPermaUpdateCommand({
+          env,
+          platform,
+          homeDir,
+          io,
+          ...(deps.runWrangler !== undefined
+            ? { runWrangler: deps.runWrangler }
+            : {}),
+          ...(deps.fetchImpl !== undefined ? { fetchImpl: deps.fetchImpl } : {}),
+          ...(deps.sleep !== undefined ? { sleep: deps.sleep } : {}),
+        });
+      }
+
+      case "perma_rotate": {
+        return await runPermaRotateCommand({
+          command,
+          env,
+          platform,
+          homeDir,
+          io,
+          ...(deps.runWrangler !== undefined
+            ? { runWrangler: deps.runWrangler }
+            : {}),
+          ...(deps.confirmRotate !== undefined
+            ? { confirmRotate: deps.confirmRotate }
+            : {}),
+          ...(deps.copyToClipboard !== undefined
+            ? { copyToClipboard: deps.copyToClipboard }
+            : {}),
+          ...(deps.generateSecret !== undefined
+            ? { generateSecret: deps.generateSecret }
             : {}),
         });
       }

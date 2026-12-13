@@ -7,6 +7,7 @@ import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it } from "vitest";
 import { WebSocketServer, type RawData, type WebSocket } from "ws";
 import {
+  HTTP_STATUS_NOT_FOUND,
   HTTP_STATUS_UNAUTHORIZED,
   INVALID_PARAMS,
   JSON_RPC_VERSION,
@@ -37,6 +38,7 @@ import {
   FLAG_SECRET,
   FLAG_VERSION_LONG,
   FLAG_VERSION_SHORT,
+  HOTKEY_CTRL_C,
   MASKED_SECRET_DISPLAY,
   SIGNAL_SIGINT,
 } from "../src/cli/constants.js";
@@ -441,6 +443,44 @@ describe("CLI commands and process lifecycle", () => {
     const loadedInteractive = await loadStoredConfig(interactivePath);
     expect(loadedInteractive?.relayUrl).toBe(TEST_RELAY_URL);
     expect(loadedInteractive?.secret.length).toBe(EXPECTED_GENERATED_HEX_LENGTH);
+
+    const eofUrlPath = path.join(dir, "eof-url-config.json");
+    const eofUrlIo = createCapturedIo(true);
+    eofUrlIo.stdin.end();
+    const eofUrlCode = await runCli(["init"], {
+      io: eofUrlIo.io,
+      env: { [ENV_VAR_CONFIG]: eofUrlPath },
+    });
+    expect(eofUrlCode).toBe(CLI_EXIT_ERROR);
+    expect(eofUrlIo.getStderr()).toContain("cancelled");
+    expect(await loadStoredConfig(eofUrlPath)).toBeNull();
+
+    const eofSecretPath = path.join(dir, "eof-secret-config.json");
+    const eofSecretIo = createCapturedIo(true);
+    eofSecretIo.stdin.end(`${TEST_RELAY_URL}${NEWLINE_CHAR}`);
+    const eofSecretCode = await runCli(["init"], {
+      io: eofSecretIo.io,
+      env: { [ENV_VAR_CONFIG]: eofSecretPath },
+    });
+    expect(eofSecretCode).toBe(CLI_EXIT_ERROR);
+    expect(eofSecretIo.getStderr()).toContain("cancelled");
+    expect(await loadStoredConfig(eofSecretPath)).toBeNull();
+
+    const ctrlCSecretPath = path.join(dir, "ctrlc-secret-config.json");
+    const ctrlCSecretIo = createCapturedIo(true);
+    const ctrlCPromise = runCli(["init"], {
+      io: ctrlCSecretIo.io,
+      env: { [ENV_VAR_CONFIG]: ctrlCSecretPath },
+    });
+    ctrlCSecretIo.stdin.write(`${TEST_RELAY_URL}${NEWLINE_CHAR}`);
+    await waitForCondition(() =>
+      ctrlCSecretIo.getStdout().includes("DIRPEEK_SECRET"),
+    );
+    ctrlCSecretIo.stdin.write(HOTKEY_CTRL_C);
+    const ctrlCCode = await ctrlCPromise;
+    expect(ctrlCCode).toBe(CLI_EXIT_ERROR);
+    expect(ctrlCSecretIo.getStderr()).toContain("cancelled");
+    expect(await loadStoredConfig(ctrlCSecretPath)).toBeNull();
   });
 
   it("fails cleanly on missing config or invalid target directories for perma", async () => {
@@ -660,5 +700,34 @@ describe("CLI commands and process lifecycle", () => {
     expect(authCode).toBe(CLI_EXIT_ERROR);
     expect(authIo.getStderr()).toContain("401");
     expect(authIo.getStderr()).not.toContain(TEST_SECRET);
+
+    const notFoundServer = http.createServer(
+      (_req: IncomingMessage, res: ServerResponse) => {
+        res.statusCode = HTTP_STATUS_NOT_FOUND;
+        res.end();
+      },
+    );
+    activeHttpServers.push(notFoundServer);
+    await new Promise<void>((resolve, reject) => {
+      notFoundServer.once("listening", () => resolve());
+      notFoundServer.once("error", reject);
+      notFoundServer.listen(EPHEMERAL_PORT, LOCALHOST_HOST);
+    });
+    const notFoundAddress = notFoundServer.address() as AddressInfo;
+
+    const notFoundIo = createCapturedIo();
+    const notFoundCode = await runCli([COMMAND_PERMA, ws.root], {
+      io: notFoundIo.io,
+      env: {
+        [ENV_VAR_RELAY_URL]: `http://${LOCALHOST_HOST}:${notFoundAddress.port}`,
+        [RELAY_SECRET_ENV_VAR]: TEST_SECRET,
+      },
+      registerSignalHandlers: () => () => undefined,
+    });
+    expect(notFoundCode).toBe(CLI_EXIT_ERROR);
+    expect(notFoundIo.getStderr()).toContain("404");
+    expect(notFoundIo.getStderr()).toContain("dirpeek perma reset");
+    expect(notFoundIo.getStderr()).toContain("dirpeek perma");
+    expect(notFoundIo.getStderr()).not.toContain(TEST_SECRET);
   });
 });

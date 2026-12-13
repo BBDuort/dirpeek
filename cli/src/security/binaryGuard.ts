@@ -14,15 +14,10 @@ import {
   MAX_SUSPICIOUS_CONTROL_RATIO,
   NULL_BYTE_CODE,
   ONE,
-  UTF8_ASCII_MAX,
-  UTF8_CONTINUATION_MASK,
-  UTF8_CONTINUATION_VALUE,
-  UTF8_MAX_TRAILING_CONTINUATION_BYTES,
+  UTF8_DECODER_LABEL,
   ZERO,
 } from "../constants.js";
 import { SecurityFenceError } from "../errors.js";
-
-const utf8FatalDecoder = new TextDecoder("utf-8", { fatal: true });
 
 export function hasBinaryExtension(filePath: string): boolean {
   const ext = path.extname(filePath).toLowerCase();
@@ -32,28 +27,10 @@ export function hasBinaryExtension(filePath: string): boolean {
   return BINARY_FILE_EXTENSIONS.has(ext);
 }
 
-function trimIncompleteTrailingUtf8(slice: Uint8Array): Uint8Array {
-  let end = slice.byteLength;
-  let checked = ZERO;
-  while (end > ZERO && checked < UTF8_MAX_TRAILING_CONTINUATION_BYTES) {
-    const byte = slice[end - ONE];
-    if (byte === undefined) {
-      break;
-    }
-    if (byte <= UTF8_ASCII_MAX) {
-      return slice.subarray(ZERO, end);
-    }
-    if ((byte & UTF8_CONTINUATION_MASK) === UTF8_CONTINUATION_VALUE) {
-      end -= ONE;
-      checked += ONE;
-      continue;
-    }
-    return slice.subarray(ZERO, end - ONE);
-  }
-  return slice.subarray(ZERO, end);
-}
-
-export function isBinaryBuffer(buffer: Uint8Array): boolean {
+export function isBinaryBuffer(
+  buffer: Uint8Array,
+  isTruncatedSample?: boolean,
+): boolean {
   if (buffer.byteLength === ZERO) {
     return false;
   }
@@ -71,20 +48,25 @@ export function isBinaryBuffer(buffer: Uint8Array): boolean {
       return true;
     }
     const isAllowedWhitespace =
-      byte === CONTROL_CHAR_TAB || byte === CONTROL_CHAR_LF || byte === CONTROL_CHAR_CR;
-    const isControlBelowSpace = byte < CONTROL_CHAR_SPACE && !isAllowedWhitespace;
+      byte === CONTROL_CHAR_TAB ||
+      byte === CONTROL_CHAR_LF ||
+      byte === CONTROL_CHAR_CR;
+    const isControlBelowSpace =
+      byte < CONTROL_CHAR_SPACE && !isAllowedWhitespace;
     const isCtrlBellOrBsOrFf =
-      byte === CONTROL_CHAR_BEL || byte === CONTROL_CHAR_BS || byte === CONTROL_CHAR_FF;
+      byte === CONTROL_CHAR_BEL ||
+      byte === CONTROL_CHAR_BS ||
+      byte === CONTROL_CHAR_FF;
     const isDelete = byte === CONTROL_CHAR_DEL;
     if (isControlBelowSpace || isCtrlBellOrBsOrFf || isDelete) {
       suspiciousCount += ONE;
     }
   }
 
-  const decodeSlice =
-    buffer.byteLength >= BINARY_SNIFF_BYTES ? trimIncompleteTrailingUtf8(sample) : sample;
+  const stream = isTruncatedSample ?? buffer.byteLength > BINARY_SNIFF_BYTES;
+  const decoder = new TextDecoder(UTF8_DECODER_LABEL, { fatal: true });
   try {
-    utf8FatalDecoder.decode(decodeSlice);
+    decoder.decode(sample, { stream });
   } catch {
     return true;
   }
@@ -92,7 +74,10 @@ export function isBinaryBuffer(buffer: Uint8Array): boolean {
   return suspiciousCount / sample.byteLength > MAX_SUSPICIOUS_CONTROL_RATIO;
 }
 
-export async function assertTextFile(canonicalPath: string, relativePath: string): Promise<void> {
+export async function assertTextFile(
+  canonicalPath: string,
+  relativePath: string,
+): Promise<void> {
   if (hasBinaryExtension(relativePath) || hasBinaryExtension(canonicalPath)) {
     throw new SecurityFenceError(
       "BINARY_FILE",
@@ -103,9 +88,15 @@ export async function assertTextFile(canonicalPath: string, relativePath: string
 
   const handle = await fs.open(canonicalPath, "r");
   try {
-    const buffer = Buffer.alloc(BINARY_SNIFF_BYTES);
-    const { bytesRead } = await handle.read(buffer, ZERO, BINARY_SNIFF_BYTES, ZERO);
-    if (isBinaryBuffer(buffer.subarray(ZERO, bytesRead))) {
+    const probeLength = BINARY_SNIFF_BYTES + ONE;
+    const buffer = Buffer.alloc(probeLength);
+    const { bytesRead } = await handle.read(buffer, ZERO, probeLength, ZERO);
+    const isTruncatedSample = bytesRead > BINARY_SNIFF_BYTES;
+    const sample = buffer.subarray(
+      ZERO,
+      Math.min(bytesRead, BINARY_SNIFF_BYTES),
+    );
+    if (isBinaryBuffer(sample, isTruncatedSample)) {
       throw new SecurityFenceError(
         "BINARY_FILE",
         `Binary content detected in file: ${relativePath}`,

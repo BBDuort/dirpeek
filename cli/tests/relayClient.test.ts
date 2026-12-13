@@ -1,9 +1,12 @@
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
-import type { AddressInfo } from "node:net";
+import net, { type AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import { WebSocketServer, type RawData, type WebSocket } from "ws";
 import {
   AUTH_BEARER_PREFIX,
+  HEADER_DIRPEEK_RECONNECT,
+  HEADER_DIRPEEK_SESSION_ID,
+  HTTP_STATUS_NOT_FOUND,
   HTTP_STATUS_SERVICE_UNAVAILABLE,
   HTTP_STATUS_UNAUTHORIZED,
   INTERNAL_ERROR,
@@ -22,6 +25,7 @@ import {
   RELAY_ROUTE_WS,
   RELAY_WS_PING_MESSAGE,
   RELAY_WS_PONG_MESSAGE,
+  RELAY_WS_RECONNECT_HEADER_VALUE,
   TOOL_READ_LINES,
   TOOL_TREE,
   WS_CLOSE_INTERNAL_ERROR,
@@ -53,6 +57,7 @@ import type {
   RelayClient,
   RelayClientState,
   RelayCloseInfo,
+  RelayNotFoundInfo,
   RelayReconnectInfo,
 } from "../src/relay/types.js";
 import {
@@ -77,7 +82,7 @@ const RPC_ID_TWO = 2;
 const RPC_ID_THREE = 3;
 const RPC_ID_FOUR = 4;
 const RPC_ID_FIVE = 5;
-const EXPECTED_TOOL_COUNT = 4;
+const EXPECTED_TOOL_COUNT = 5;
 const FAST_HEARTBEAT_MS = 35;
 const SLOW_HEARTBEAT_MS = 60000;
 const FAST_RECONNECT_INITIAL_MS = 25;
@@ -107,11 +112,19 @@ const RANDOM_LOW = 0;
 const RANDOM_HIGH = 1;
 const LINE_ONE = 1;
 const LINE_TWO = 2;
+const FAST_PONG_TIMEOUT_MS = 30;
+const FAST_HANDSHAKE_TIMEOUT_MS = 80;
+const PASTED_MCP_SECRET = "pasted-secret-token-never-echo-998877";
+const EMBEDDED_PASSWORD = "embedded-password-never-echo-554433";
+const SESSION_ID_HEADER_LOWER = HEADER_DIRPEEK_SESSION_ID.toLowerCase();
+const RECONNECT_HEADER_LOWER = HEADER_DIRPEEK_RECONNECT.toLowerCase();
 
 interface CapturedConnection {
   readonly socket: WebSocket;
   readonly url: string;
   readonly authorization: string | undefined;
+  readonly sessionId: string | undefined;
+  readonly reconnect: string | undefined;
   readonly messages: string[];
   readonly closePromise: Promise<RelayCloseInfo>;
   waitForMessage(
@@ -131,6 +144,7 @@ const activeWorkspaces: TempWorkspace[] = [];
 const activeClients: RelayClient[] = [];
 const activeServers: LocalRelayServer[] = [];
 const activeHttpServers: http.Server[] = [];
+const activeTcpServers: net.Server[] = [];
 
 function rawDataToString(data: RawData): string {
   if (typeof data === "string") {
@@ -208,6 +222,14 @@ async function startLocalRelayServer(): Promise<LocalRelayServer> {
       socket,
       url: request.url ?? "",
       authorization: request.headers.authorization,
+      sessionId:
+        typeof request.headers[SESSION_ID_HEADER_LOWER] === "string"
+          ? request.headers[SESSION_ID_HEADER_LOWER]
+          : undefined,
+      reconnect:
+        typeof request.headers[RECONNECT_HEADER_LOWER] === "string"
+          ? request.headers[RECONNECT_HEADER_LOWER]
+          : undefined,
       messages,
       closePromise,
       waitForMessage(
@@ -323,6 +345,14 @@ afterEach(async () => {
       });
     }
   }
+  while (activeTcpServers.length > ZERO) {
+    const tcpServer = activeTcpServers.pop();
+    if (tcpServer !== undefined) {
+      await new Promise<void>((resolve) => {
+        tcpServer.close(() => resolve());
+      });
+    }
+  }
   while (activeWorkspaces.length > ZERO) {
     const ws = activeWorkspaces.pop();
     if (ws !== undefined) {
@@ -354,6 +384,31 @@ describe("relay client helpers", () => {
     ).toThrow();
     expect(() => buildRelayWebSocketUrl("ftp://relay.example.com")).toThrow();
     expect(() => buildRelayWebSocketUrl("not-a-url")).toThrow();
+
+    let mcpPathErrorMessage = "";
+    try {
+      buildRelayWebSocketUrl(
+        `https://dirpeek-relay.user.workers.dev/mcp/${PASTED_MCP_SECRET}`,
+      );
+    } catch (error) {
+      mcpPathErrorMessage = error instanceof Error ? error.message : String(error);
+    }
+    expect(mcpPathErrorMessage).toContain("/mcp");
+    expect(mcpPathErrorMessage).not.toContain(PASTED_MCP_SECRET);
+    expect(() =>
+      buildRelayWebSocketUrl("https://dirpeek-relay.user.workers.dev/mcp"),
+    ).toThrow(/\/mcp/);
+
+    let credErrorMessage = "";
+    try {
+      buildRelayWebSocketUrl(
+        `https://alice:${EMBEDDED_PASSWORD}@dirpeek-relay.user.workers.dev`,
+      );
+    } catch (error) {
+      credErrorMessage = error instanceof Error ? error.message : String(error);
+    }
+    expect(credErrorMessage).toContain("credentials");
+    expect(credErrorMessage).not.toContain(EMBEDDED_PASSWORD);
 
     expect(buildRelayAuthHeaders(TEST_SECRET)).toEqual({
       Authorization: `${AUTH_BEARER_PREFIX}${TEST_SECRET}`,
@@ -893,6 +948,63 @@ describe("outbound WebSocket relay client", () => {
     expect(states[states.length - ONE]).toBe("auth_failed");
   });
 
+  it("fails fast without reconnecting when the relay returns HTTP 404 on /ws", async () => {
+    let requestCount = ZERO;
+    const httpServer = http.createServer(
+      (_request: IncomingMessage, response: ServerResponse) => {
+        requestCount += ONE;
+        response.statusCode = HTTP_STATUS_NOT_FOUND;
+        response.end();
+      },
+    );
+    activeHttpServers.push(httpServer);
+
+    await new Promise<void>((resolve, reject) => {
+      httpServer.once("listening", () => resolve());
+      httpServer.once("error", reject);
+      httpServer.listen(EPHEMERAL_PORT, LOCALHOST_HOST);
+    });
+
+    const address = httpServer.address() as AddressInfo;
+    const dispatcher = await createTestDispatcher();
+    const notFoundEvents: RelayNotFoundInfo[] = [];
+    const authFailures: RelayAuthFailedInfo[] = [];
+    const reconnectInfos: RelayReconnectInfo[] = [];
+    const states: RelayClientState[] = [];
+    const errors: Error[] = [];
+
+    const client = createRelayClient({
+      relayUrl: `http://${LOCALHOST_HOST}:${address.port}`,
+      secret: TEST_SECRET,
+      dispatcher,
+      heartbeatIntervalMs: SLOW_HEARTBEAT_MS,
+      backoff: {
+        initialDelayMs: FAST_RECONNECT_INITIAL_MS,
+        maxDelayMs: FAST_RECONNECT_MAX_MS,
+        jitterRatio: ZERO_JITTER,
+      },
+      onStateChange: (state) => states.push(state),
+      onAuthFailed: (info) => authFailures.push(info),
+      onRelayNotFound: (info) => notFoundEvents.push(info),
+      onReconnectScheduled: (info) => reconnectInfos.push(info),
+      onError: (error) => errors.push(error),
+    });
+    activeClients.push(client);
+    client.start();
+
+    await waitForCondition(() => client.getState() === "relay_not_found");
+    await delay(NO_ACTIVITY_WAIT_MS);
+
+    expect(requestCount).toBe(ONE);
+    expect(reconnectInfos.length).toBe(ZERO);
+    expect(authFailures.length).toBe(ZERO);
+    expect(errors.length).toBe(ZERO);
+    expect(notFoundEvents.length).toBe(ONE);
+    expect(notFoundEvents[ZERO]?.statusCode).toBe(HTTP_STATUS_NOT_FOUND);
+    expect(notFoundEvents[ZERO]?.message).not.toContain(TEST_SECRET);
+    expect(states[states.length - ONE]).toBe("relay_not_found");
+  });
+
   it("retries with backoff when the relay returns a transient non-401 HTTP status", async () => {
     let upgradeAttempt = ZERO;
     const wss = new WebSocketServer({ noServer: true });
@@ -949,5 +1061,107 @@ describe("outbound WebSocket relay client", () => {
     await new Promise<void>((resolve) => {
       wss.close(() => resolve());
     });
+  });
+
+  it("sends session-id on fresh latch and sets reconnect header with same session-id only after initial open", async () => {
+    const server = await startLocalRelayServer();
+    const dispatcher = await createTestDispatcher();
+
+    const client = createRelayClient({
+      relayUrl: server.httpBaseUrl,
+      secret: TEST_SECRET,
+      dispatcher,
+      heartbeatIntervalMs: SLOW_HEARTBEAT_MS,
+      backoff: {
+        initialDelayMs: FAST_RECONNECT_INITIAL_MS,
+        maxDelayMs: FAST_RECONNECT_MAX_MS,
+        jitterRatio: ZERO_JITTER,
+      },
+    });
+    activeClients.push(client);
+    client.start();
+
+    const firstConn = await server.waitForConnection(ZERO);
+    await waitForCondition(() => client.getState() === "connected");
+    expect(firstConn.sessionId).toBeTruthy();
+    expect(firstConn.reconnect).toBeUndefined();
+
+    firstConn.socket.close(WS_CLOSE_INTERNAL_ERROR, "Sleep drop");
+
+    const secondConn = await server.waitForConnection(ONE);
+    await waitForCondition(() => client.getState() === "connected");
+    expect(secondConn.sessionId).toBe(firstConn.sessionId);
+    expect(secondConn.reconnect).toBe(RELAY_WS_RECONNECT_HEADER_VALUE);
+  });
+
+  it("terminates stale sockets on missed heartbeat pong deadline and reconnects automatically", async () => {
+    const server = await startLocalRelayServer();
+    const dispatcher = await createTestDispatcher();
+    const reconnectInfos: RelayReconnectInfo[] = [];
+
+    const client = createRelayClient({
+      relayUrl: server.httpBaseUrl,
+      secret: TEST_SECRET,
+      dispatcher,
+      heartbeatIntervalMs: FAST_HEARTBEAT_MS,
+      pongTimeoutMs: FAST_PONG_TIMEOUT_MS,
+      backoff: {
+        initialDelayMs: FAST_RECONNECT_INITIAL_MS,
+        maxDelayMs: FAST_RECONNECT_MAX_MS,
+        jitterRatio: ZERO_JITTER,
+      },
+      onReconnectScheduled: (info) => reconnectInfos.push(info),
+    });
+    activeClients.push(client);
+    client.start();
+
+    const firstConn = await server.waitForConnection(ZERO);
+    await firstConn.waitForMessage((msg) => msg === RELAY_WS_PING_MESSAGE);
+
+    const secondConn = await server.waitForConnection(ONE);
+    await waitForCondition(() => client.getState() === "connected");
+    expect(secondConn.sessionId).toBe(firstConn.sessionId);
+    expect(secondConn.reconnect).toBe(RELAY_WS_RECONNECT_HEADER_VALUE);
+    expect(reconnectInfos.length).toBeGreaterThanOrEqual(ONE);
+  });
+
+  it("aborts hanging TCP handshakes using handshakeTimeoutMs and retries with backoff", async () => {
+    const sockets: net.Socket[] = [];
+    const tcpServer = net.createServer((socket) => {
+      sockets.push(socket);
+    });
+    activeTcpServers.push(tcpServer);
+    await new Promise<void>((resolve, reject) => {
+      tcpServer.once("listening", () => resolve());
+      tcpServer.once("error", reject);
+      tcpServer.listen(EPHEMERAL_PORT, LOCALHOST_HOST);
+    });
+    const address = tcpServer.address() as AddressInfo;
+    const dispatcher = await createTestDispatcher();
+    const reconnectInfos: RelayReconnectInfo[] = [];
+
+    const client = createRelayClient({
+      relayUrl: `http://${LOCALHOST_HOST}:${address.port}`,
+      secret: TEST_SECRET,
+      dispatcher,
+      heartbeatIntervalMs: SLOW_HEARTBEAT_MS,
+      handshakeTimeoutMs: FAST_HANDSHAKE_TIMEOUT_MS,
+      backoff: {
+        initialDelayMs: FAST_RECONNECT_INITIAL_MS,
+        maxDelayMs: FAST_RECONNECT_MAX_MS,
+        jitterRatio: ZERO_JITTER,
+      },
+      onReconnectScheduled: (info) => reconnectInfos.push(info),
+    });
+    activeClients.push(client);
+    client.start();
+
+    await waitForCondition(() => reconnectInfos.length >= ONE);
+    expect(reconnectInfos[ZERO]?.attempt).toBe(ONE);
+
+    await client.stop();
+    for (const socket of sockets) {
+      socket.destroy();
+    }
   });
 });

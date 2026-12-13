@@ -1,5 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import { MAX_GITIGNORE_FILE_BYTES } from "@dirpeek/shared";
 import ignoreModule, { type Ignore } from "ignore";
 import {
   GITIGNORE_FILENAME,
@@ -10,9 +11,10 @@ import {
   UTF8_ENCODING,
   ZERO,
 } from "../constants.js";
-import { toPosixRelativePath } from "./pathGuard.js";
+import { isCanonicalPathInsideRoot, toPosixRelativePath } from "./pathGuard.js";
 
 const createIgnore = ignoreModule as unknown as () => Ignore;
+const MAX_GITIGNORE_FILE_BYTES_BIGINT = BigInt(MAX_GITIGNORE_FILE_BYTES);
 
 export interface IgnoreFilter {
   isIgnored(relativePosixPath: string, isDirectory: boolean): Promise<boolean>;
@@ -44,18 +46,47 @@ function isMissingFileError(error: unknown): boolean {
   return nodeError.code === "ENOENT" || nodeError.code === "ENOTDIR";
 }
 
+async function readBoundedRegularFile(
+  filePath: string,
+  maxBytes: number,
+): Promise<string | null> {
+  const handle = await fs.open(filePath, "r");
+  try {
+    const buffer = Buffer.alloc(maxBytes + ONE);
+    let totalRead = ZERO;
+    while (totalRead <= maxBytes) {
+      const { bytesRead } = await handle.read(
+        buffer,
+        totalRead,
+        buffer.byteLength - totalRead,
+        totalRead,
+      );
+      if (bytesRead === ZERO) {
+        break;
+      }
+      totalRead += bytesRead;
+    }
+    if (totalRead > maxBytes) {
+      return null;
+    }
+    return buffer.subarray(ZERO, totalRead).toString(UTF8_ENCODING);
+  } finally {
+    await handle.close();
+  }
+}
+
 export function createIgnoreFilter(canonicalRoot: string): IgnoreFilter {
   const dirMatcherCache = new Map<string, CachedDirMatcher>();
 
   async function loadDirMatcher(relativeDir: string): Promise<Ignore | null> {
-    const gitignorePath =
+    const rawDirPath =
       relativeDir === ""
-        ? path.join(canonicalRoot, GITIGNORE_FILENAME)
-        : path.join(canonicalRoot, relativeDir, GITIGNORE_FILENAME);
+        ? canonicalRoot
+        : path.join(canonicalRoot, relativeDir);
 
-    let stats;
+    let canonicalDir: string;
     try {
-      stats = await fs.stat(gitignorePath, { bigint: true });
+      canonicalDir = await fs.realpath(rawDirPath);
     } catch (error) {
       if (isMissingFileError(error)) {
         dirMatcherCache.set(relativeDir, { exists: false, matcher: null });
@@ -64,7 +95,29 @@ export function createIgnoreFilter(canonicalRoot: string): IgnoreFilter {
       throw error;
     }
 
-    if (!stats.isFile()) {
+    if (!isCanonicalPathInsideRoot(canonicalRoot, canonicalDir)) {
+      dirMatcherCache.set(relativeDir, { exists: false, matcher: null });
+      return null;
+    }
+
+    const gitignorePath = path.join(canonicalDir, GITIGNORE_FILENAME);
+
+    let stats;
+    try {
+      stats = await fs.lstat(gitignorePath, { bigint: true });
+    } catch (error) {
+      if (isMissingFileError(error)) {
+        dirMatcherCache.set(relativeDir, { exists: false, matcher: null });
+        return null;
+      }
+      throw error;
+    }
+
+    if (
+      stats.isSymbolicLink() ||
+      !stats.isFile() ||
+      stats.size > MAX_GITIGNORE_FILE_BYTES_BIGINT
+    ) {
       dirMatcherCache.set(relativeDir, { exists: false, matcher: null });
       return null;
     }
@@ -85,15 +138,23 @@ export function createIgnoreFilter(canonicalRoot: string): IgnoreFilter {
       }
     }
 
-    let content: string;
+    let content: string | null;
     try {
-      content = await fs.readFile(gitignorePath, UTF8_ENCODING);
+      content = await readBoundedRegularFile(
+        gitignorePath,
+        MAX_GITIGNORE_FILE_BYTES,
+      );
     } catch (error) {
       if (isMissingFileError(error)) {
         dirMatcherCache.set(relativeDir, { exists: false, matcher: null });
         return null;
       }
       throw error;
+    }
+
+    if (content === null) {
+      dirMatcherCache.set(relativeDir, { exists: false, matcher: null });
+      return null;
     }
 
     const nowMs = Date.now();
@@ -120,7 +181,9 @@ export function createIgnoreFilter(canonicalRoot: string): IgnoreFilter {
     return matcher;
   }
 
-  async function getMatchersForPath(segments: readonly string[]): Promise<readonly ScopedMatcher[]> {
+  async function getMatchersForPath(
+    segments: readonly string[],
+  ): Promise<readonly ScopedMatcher[]> {
     const scopes: string[] = [""];
     let currentScope = "";
     for (let index = ZERO; index < segments.length - ONE; index += ONE) {
@@ -128,15 +191,20 @@ export function createIgnoreFilter(canonicalRoot: string): IgnoreFilter {
       if (segment === undefined) {
         continue;
       }
-      currentScope = currentScope === "" ? segment : `${currentScope}${POSIX_SEPARATOR}${segment}`;
+      currentScope =
+        currentScope === ""
+          ? segment
+          : `${currentScope}${POSIX_SEPARATOR}${segment}`;
       scopes.push(currentScope);
     }
 
     const matchers = await Promise.all(
-      scopes.map(async (scopePrefix): Promise<ScopedMatcher> => ({
-        scopePrefix,
-        matcher: await loadDirMatcher(scopePrefix),
-      })),
+      scopes.map(
+        async (scopePrefix): Promise<ScopedMatcher> => ({
+          scopePrefix,
+          matcher: await loadDirMatcher(scopePrefix),
+        }),
+      ),
     );
     return matchers;
   }
@@ -160,7 +228,9 @@ export function createIgnoreFilter(canonicalRoot: string): IgnoreFilter {
       if (relativeToScope === "") {
         continue;
       }
-      const pathForIgnore = candidateIsDir ? `${relativeToScope}${POSIX_SEPARATOR}` : relativeToScope;
+      const pathForIgnore = candidateIsDir
+        ? `${relativeToScope}${POSIX_SEPARATOR}`
+        : relativeToScope;
       const result = matcher.test(pathForIgnore);
       if (result.ignored) {
         ignored = true;
@@ -172,7 +242,10 @@ export function createIgnoreFilter(canonicalRoot: string): IgnoreFilter {
   }
 
   return {
-    async isIgnored(relativePosixPath: string, isDirectory: boolean): Promise<boolean> {
+    async isIgnored(
+      relativePosixPath: string,
+      isDirectory: boolean,
+    ): Promise<boolean> {
       const normalized = toPosixRelativePath(relativePosixPath);
       if (normalized === "") {
         return false;
@@ -186,7 +259,8 @@ export function createIgnoreFilter(canonicalRoot: string): IgnoreFilter {
         if (segment === undefined) {
           continue;
         }
-        prefix = prefix === "" ? segment : `${prefix}${POSIX_SEPARATOR}${segment}`;
+        prefix =
+          prefix === "" ? segment : `${prefix}${POSIX_SEPARATOR}${segment}`;
         const isLastSegment = index === segments.length - ONE;
         const segmentIsDir = isLastSegment ? isDirectory : true;
         if (await isCandidateIgnored(matchers, prefix, segmentIsDir)) {

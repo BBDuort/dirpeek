@@ -22,6 +22,7 @@ import {
   FLAG_HELP_SHORT,
   FLAG_YES_LONG,
   FLAG_YES_SHORT,
+  HOTKEY_CTRL_C,
   PERMA_SETUP_CHOICE_CREATE,
   PERMA_SETUP_CHOICE_EXISTING,
   SIGNAL_SIGINT,
@@ -36,6 +37,7 @@ import {
   WRANGLER_FLAG_NAME,
   WRANGLER_SUBCOMMAND_DELETE,
   WRANGLER_SUBCOMMAND_DEPLOY,
+  WRANGLER_SUBCOMMAND_LOGIN,
   WRANGLER_SUBCOMMAND_SECRET,
   WRANGLER_SUBCOMMAND_WHOAMI,
 } from "../src/cli/setupConstants.js";
@@ -61,6 +63,8 @@ const SAMPLE_RELAY_URL = "https://dirpeek-relay.consumer-dev.workers.dev";
 const SAMPLE_SECRET =
   "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 const SAMPLE_EXISTING_SECRET = "existing-relay-secret-value-424242";
+const SAMPLE_ACCOUNT_ID = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const MISMATCHED_ACCOUNT_ID = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const WAIT_TIMEOUT_MS = 3000;
 const POLL_INTERVAL_MS = 10;
 
@@ -298,7 +302,9 @@ describe("dirpeek perma unified workflow", () => {
     const stdout = captured.getStdout();
     expect(stdout).toContain("Gemini");
     expect(stdout).toContain("No authentication");
-    expect(stdout).toContain("dirpeek url --copy");
+    expect(stdout).toContain(
+      "Controls:  [c] copy URL | [r] reveal URL | [Ctrl+C] unlatch and exit",
+    );
     expect(stdout).toContain("Unlatched cleanly.");
     expect(stdout).not.toContain(SAMPLE_EXISTING_SECRET);
   });
@@ -427,12 +433,15 @@ describe("dirpeek perma unified workflow", () => {
     expect(await loadStoredConfig(configPath)).toEqual({
       relayUrl: SAMPLE_RELAY_URL,
       secret: SAMPLE_SECRET,
+      workerName: RELAY_WORKER_NAME,
     });
     const stdout = captured.getStdout();
     expect(stdout).toContain("Permanent Cloudflare relay ready!");
     expect(stdout).toContain("Gemini");
     expect(stdout).toContain("No authentication");
-    expect(stdout).toContain("dirpeek url --copy");
+    expect(stdout).toContain(
+      "Controls:  [c] copy URL | [r] reveal URL | [Ctrl+C] unlatch and exit",
+    );
     expect(stdout).toContain("Unlatched cleanly.");
     expect(stdout).not.toContain(SAMPLE_SECRET);
     expect(captured.getStderr()).not.toContain(SAMPLE_SECRET);
@@ -500,6 +509,52 @@ describe("dirpeek perma unified workflow", () => {
     });
     expect(badChoiceCode).toBe(CLI_EXIT_ERROR);
     expect(badChoiceIo.getStderr()).toContain("Invalid choice");
+  });
+
+  it("aborts onboarding cleanly on EOF or Ctrl+C without deploying or saving config", async () => {
+    const ws = await createTempWorkspace("dirpeek-perma-cancel-");
+    tempWorkspaces.push(ws);
+    const configDir = await makeTempDir();
+    const relayDir = await makeFakeRelayDir();
+    let wranglerCalls = ZERO;
+    const guardWrangler: WranglerRunner = async () => {
+      wranglerCalls += ONE;
+      return { exitCode: CLI_EXIT_OK, stdout: "", stderr: "" };
+    };
+
+    const eofConfigPath = path.join(configDir, "eof-config.json");
+    const eofIo = createCapturedIo(true);
+    eofIo.stdin.end();
+    const eofCode = await runCli([COMMAND_PERMA, ws.root], {
+      env: {
+        [ENV_VAR_CONFIG]: eofConfigPath,
+        [ENV_VAR_RELAY_DIR]: relayDir,
+      },
+      io: eofIo.io,
+      runWrangler: guardWrangler,
+    });
+    expect(eofCode).toBe(CLI_EXIT_ERROR);
+    expect(eofIo.getStderr()).toContain("cancelled");
+    expect(wranglerCalls).toBe(ZERO);
+    expect(await loadStoredConfig(eofConfigPath)).toBeNull();
+
+    const ctrlCConfigPath = path.join(configDir, "ctrlc-config.json");
+    const ctrlCIo = createCapturedIo(true);
+    const ctrlCPromise = runCli([COMMAND_PERMA, ws.root], {
+      env: {
+        [ENV_VAR_CONFIG]: ctrlCConfigPath,
+        [ENV_VAR_RELAY_DIR]: relayDir,
+      },
+      io: ctrlCIo.io,
+      runWrangler: guardWrangler,
+    });
+    await waitForCondition(() => ctrlCIo.getStdout().includes("Enter choice"));
+    ctrlCIo.stdin.write(HOTKEY_CTRL_C);
+    const ctrlCCode = await ctrlCPromise;
+    expect(ctrlCCode).toBe(CLI_EXIT_ERROR);
+    expect(ctrlCIo.getStderr()).toContain("cancelled");
+    expect(wranglerCalls).toBe(ZERO);
+    expect(await loadStoredConfig(ctrlCConfigPath)).toBeNull();
   });
 });
 
@@ -574,6 +629,13 @@ describe("dirpeek perma reset command", () => {
     const calls: WranglerRunOptions[] = [];
     const runWrangler: WranglerRunner = async (options) => {
       calls.push(options);
+      if (options.args[ZERO] === WRANGLER_SUBCOMMAND_WHOAMI) {
+        return {
+          exitCode: CLI_EXIT_OK,
+          stdout: "You are logged in",
+          stderr: "",
+        };
+      }
       return {
         exitCode: CLI_EXIT_OK,
         stdout: `Successfully deleted ${RELAY_WORKER_NAME}`,
@@ -591,18 +653,19 @@ describe("dirpeek perma reset command", () => {
     });
 
     expect(confirmCode).toBe(CLI_EXIT_OK);
-    expect(calls.length).toBe(ONE);
-    expect(calls[ZERO]?.args).toEqual([
+    expect(calls.length).toBe(ONE + ONE);
+    expect(calls[ZERO]?.args).toEqual([WRANGLER_SUBCOMMAND_WHOAMI]);
+    expect(calls[ONE]?.args).toEqual([
       WRANGLER_SUBCOMMAND_DELETE,
       WRANGLER_FLAG_NAME,
       RELAY_WORKER_NAME,
       WRANGLER_FLAG_FORCE,
     ]);
-    expect(path.resolve(calls[ZERO]?.cwd ?? "")).not.toBe(
+    expect(path.resolve(calls[ONE]?.cwd ?? "")).not.toBe(
       path.resolve(unrelatedCwd),
     );
     const wranglerTomlStat = await fs.stat(
-      path.join(calls[ZERO]?.cwd ?? "", WRANGLER_CONFIG_FILE_NAME),
+      path.join(calls[ONE]?.cwd ?? "", WRANGLER_CONFIG_FILE_NAME),
     );
     expect(wranglerTomlStat.isFile()).toBe(true);
 
@@ -641,11 +704,16 @@ describe("dirpeek perma reset command", () => {
           [ENV_VAR_RELAY_DIR]: relayDir,
         },
         io: notFoundIo.io,
-        runWrangler: async () => ({
-          exitCode: CLI_EXIT_ERROR,
-          stdout: "",
-          stderr: "workers.api.error.script_not_found [code: 10007]",
-        }),
+        runWrangler: async (options) => {
+          if (options.args[ZERO] === WRANGLER_SUBCOMMAND_WHOAMI) {
+            return { exitCode: CLI_EXIT_OK, stdout: "You are logged in", stderr: "" };
+          }
+          return {
+            exitCode: CLI_EXIT_ERROR,
+            stdout: "",
+            stderr: "workers.api.error.script_not_found [code: 10007]",
+          };
+        },
       },
     );
 
@@ -663,11 +731,16 @@ describe("dirpeek perma reset command", () => {
           [ENV_VAR_RELAY_DIR]: relayDir,
         },
         io: alreadyCleanIo.io,
-        runWrangler: async () => ({
-          exitCode: CLI_EXIT_ERROR,
-          stdout: "",
-          stderr: "Could not find worker dirpeek-relay",
-        }),
+        runWrangler: async (options) => {
+          if (options.args[ZERO] === WRANGLER_SUBCOMMAND_WHOAMI) {
+            return { exitCode: CLI_EXIT_OK, stdout: "You are logged in", stderr: "" };
+          }
+          return {
+            exitCode: CLI_EXIT_ERROR,
+            stdout: "",
+            stderr: "Could not find worker dirpeek-relay",
+          };
+        },
       },
     );
     expect(alreadyCleanCode).toBe(CLI_EXIT_OK);
@@ -687,15 +760,243 @@ describe("dirpeek perma reset command", () => {
           [ENV_VAR_RELAY_DIR]: relayDir,
         },
         io: errorIo.io,
-        runWrangler: async () => ({
-          exitCode: CLI_EXIT_ERROR,
-          stdout: "",
-          stderr: "Authentication token expired",
-        }),
+        runWrangler: async (options) => {
+          if (options.args[ZERO] === WRANGLER_SUBCOMMAND_WHOAMI) {
+            return { exitCode: CLI_EXIT_OK, stdout: "You are logged in", stderr: "" };
+          }
+          return {
+            exitCode: CLI_EXIT_ERROR,
+            stdout: "",
+            stderr: "Unexpected Cloudflare API failure",
+          };
+        },
       },
     );
     expect(errorCode).toBe(CLI_EXIT_ERROR);
     expect(errorIo.getStderr()).toContain("Failed to delete");
+    expect(await loadStoredConfig(configPath)).not.toBeNull();
+  });
+
+  it("recovers expired Wrangler auth interactively with wrangler login and fails fast non-interactively", async () => {
+    const configDir = await makeTempDir();
+    const relayDir = await makeFakeRelayDir();
+    const configPath = path.join(configDir, CONFIG_FILE_NAME);
+    await saveStoredConfig(configPath, {
+      relayUrl: SAMPLE_RELAY_URL,
+      secret: SAMPLE_SECRET,
+    });
+
+    const interactiveCalls: WranglerRunOptions[] = [];
+    const interactiveIo = createCapturedIo(true);
+    interactiveIo.stdin.end(`y${NEWLINE_CHAR}`);
+    const interactiveCode = await runCli([COMMAND_PERMA, SUBCOMMAND_RESET], {
+      env: {
+        [ENV_VAR_CONFIG]: configPath,
+        [ENV_VAR_RELAY_DIR]: relayDir,
+      },
+      io: interactiveIo.io,
+      runWrangler: async (options) => {
+        interactiveCalls.push(options);
+        if (options.args[ZERO] === WRANGLER_SUBCOMMAND_WHOAMI) {
+          return {
+            exitCode: CLI_EXIT_ERROR,
+            stdout: "You are not authenticated. Please run `wrangler login`.",
+            stderr: "",
+          };
+        }
+        if (options.args[ZERO] === WRANGLER_SUBCOMMAND_LOGIN) {
+          return { exitCode: CLI_EXIT_OK, stdout: "Successfully logged in", stderr: "" };
+        }
+        return {
+          exitCode: CLI_EXIT_OK,
+          stdout: `Successfully deleted ${RELAY_WORKER_NAME}`,
+          stderr: "",
+        };
+      },
+    });
+
+    expect(interactiveCode).toBe(CLI_EXIT_OK);
+    expect(interactiveCalls.map((call) => call.args[ZERO])).toEqual([
+      WRANGLER_SUBCOMMAND_WHOAMI,
+      WRANGLER_SUBCOMMAND_LOGIN,
+      WRANGLER_SUBCOMMAND_DELETE,
+    ]);
+    expect(interactiveCalls[ONE]?.mode).toBe("interactive");
+    expect(await loadStoredConfig(configPath)).toBeNull();
+
+    await saveStoredConfig(configPath, {
+      relayUrl: SAMPLE_RELAY_URL,
+      secret: SAMPLE_SECRET,
+    });
+    const loginFailCalls: WranglerRunOptions[] = [];
+    const loginFailIo = createCapturedIo(true);
+    loginFailIo.stdin.end(`y${NEWLINE_CHAR}`);
+    const loginFailCode = await runCli([COMMAND_PERMA, SUBCOMMAND_RESET], {
+      env: {
+        [ENV_VAR_CONFIG]: configPath,
+        [ENV_VAR_RELAY_DIR]: relayDir,
+      },
+      io: loginFailIo.io,
+      runWrangler: async (options) => {
+        loginFailCalls.push(options);
+        if (options.args[ZERO] === WRANGLER_SUBCOMMAND_WHOAMI) {
+          return {
+            exitCode: CLI_EXIT_ERROR,
+            stdout: "You are not authenticated.",
+            stderr: "",
+          };
+        }
+        return { exitCode: CLI_EXIT_ERROR, stdout: "", stderr: "Login cancelled" };
+      },
+    });
+    expect(loginFailCode).toBe(CLI_EXIT_ERROR);
+    expect(loginFailCalls.map((call) => call.args[ZERO])).toEqual([
+      WRANGLER_SUBCOMMAND_WHOAMI,
+      WRANGLER_SUBCOMMAND_LOGIN,
+    ]);
+    expect(loginFailIo.getStderr()).toContain("Cloudflare login failed");
+    expect(await loadStoredConfig(configPath)).not.toBeNull();
+
+    const nonInteractiveCalls: WranglerRunOptions[] = [];
+    const nonInteractiveIo = createCapturedIo(false);
+    const nonInteractiveCode = await runCli(
+      [COMMAND_PERMA, SUBCOMMAND_RESET, FLAG_YES_LONG],
+      {
+        env: {
+          [ENV_VAR_CONFIG]: configPath,
+          [ENV_VAR_RELAY_DIR]: relayDir,
+        },
+        io: nonInteractiveIo.io,
+        runWrangler: async (options) => {
+          nonInteractiveCalls.push(options);
+          return {
+            exitCode: CLI_EXIT_ERROR,
+            stdout: "You are not authenticated. Please run `wrangler login`.",
+            stderr: "",
+          };
+        },
+      },
+    );
+    expect(nonInteractiveCode).toBe(CLI_EXIT_ERROR);
+    expect(nonInteractiveCalls.map((call) => call.args[ZERO])).toEqual([
+      WRANGLER_SUBCOMMAND_WHOAMI,
+    ]);
+    expect(nonInteractiveIo.getStderr()).toContain("not authenticated");
+    expect(nonInteractiveIo.getStderr()).toContain("wrangler login");
+    expect(await loadStoredConfig(configPath)).not.toBeNull();
+  });
+
+  it("preserves config.json on generic not-found errors, cancels on Ctrl+C/EOF, and refuses target or account mismatch", async () => {
+    const configDir = await makeTempDir();
+    const relayDir = await makeFakeRelayDir();
+    const configPath = path.join(configDir, CONFIG_FILE_NAME);
+    await saveStoredConfig(configPath, {
+      relayUrl: SAMPLE_RELAY_URL,
+      secret: SAMPLE_SECRET,
+      workerName: RELAY_WORKER_NAME,
+      accountId: SAMPLE_ACCOUNT_ID,
+    });
+
+    for (const genericFailure of ["Account not found", "Config file not found"]) {
+      const genericIo = createCapturedIo(false);
+      const genericCode = await runCli(
+        [COMMAND_PERMA, SUBCOMMAND_RESET, FLAG_YES_LONG],
+        {
+          env: {
+            [ENV_VAR_CONFIG]: configPath,
+            [ENV_VAR_RELAY_DIR]: relayDir,
+          },
+          io: genericIo.io,
+          runWrangler: async (options) => {
+            if (options.args[ZERO] === WRANGLER_SUBCOMMAND_WHOAMI) {
+              return {
+                exitCode: CLI_EXIT_OK,
+                stdout: `│ Account │ ${SAMPLE_ACCOUNT_ID} │`,
+                stderr: "",
+              };
+            }
+            return {
+              exitCode: CLI_EXIT_ERROR,
+              stdout: "",
+              stderr: genericFailure,
+            };
+          },
+        },
+      );
+      expect(genericCode).toBe(CLI_EXIT_ERROR);
+      expect(genericIo.getStderr()).toContain("Failed to delete");
+      expect(await loadStoredConfig(configPath)).not.toBeNull();
+    }
+
+    let deleteAttempted = false;
+    const mismatchAccountIo = createCapturedIo(false);
+    const mismatchAccountCode = await runCli(
+      [COMMAND_PERMA, SUBCOMMAND_RESET, FLAG_YES_LONG],
+      {
+        env: {
+          [ENV_VAR_CONFIG]: configPath,
+          [ENV_VAR_RELAY_DIR]: relayDir,
+        },
+        io: mismatchAccountIo.io,
+        runWrangler: async (options) => {
+          if (options.args[ZERO] === WRANGLER_SUBCOMMAND_WHOAMI) {
+            return {
+              exitCode: CLI_EXIT_OK,
+              stdout: `│ Wrong Account │ ${MISMATCHED_ACCOUNT_ID} │`,
+              stderr: "",
+            };
+          }
+          deleteAttempted = true;
+          return { exitCode: CLI_EXIT_OK, stdout: "", stderr: "" };
+        },
+      },
+    );
+    expect(mismatchAccountCode).toBe(CLI_EXIT_ERROR);
+    expect(deleteAttempted).toBe(false);
+    expect(mismatchAccountIo.getStderr()).toContain("does not match");
+    expect(await loadStoredConfig(configPath)).not.toBeNull();
+
+    const customUrlConfigPath = path.join(configDir, "custom-url-config.json");
+    await saveStoredConfig(customUrlConfigPath, {
+      relayUrl: "https://custom-relay.example.com",
+      secret: SAMPLE_SECRET,
+    });
+    let wranglerCalledForCustom = false;
+    const customUrlIo = createCapturedIo(false);
+    const customUrlCode = await runCli(
+      [COMMAND_PERMA, SUBCOMMAND_RESET, FLAG_YES_LONG],
+      {
+        env: {
+          [ENV_VAR_CONFIG]: customUrlConfigPath,
+          [ENV_VAR_RELAY_DIR]: relayDir,
+        },
+        io: customUrlIo.io,
+        runWrangler: async () => {
+          wranglerCalledForCustom = true;
+          return { exitCode: CLI_EXIT_OK, stdout: "", stderr: "" };
+        },
+      },
+    );
+    expect(customUrlCode).toBe(CLI_EXIT_ERROR);
+    expect(wranglerCalledForCustom).toBe(false);
+    expect(customUrlIo.getStderr()).toContain(RELAY_WORKER_NAME);
+    expect(await loadStoredConfig(customUrlConfigPath)).not.toBeNull();
+
+    const eofResetIo = createCapturedIo(true);
+    eofResetIo.stdin.end();
+    const eofResetCode = await runCli([COMMAND_PERMA, SUBCOMMAND_RESET], {
+      env: {
+        [ENV_VAR_CONFIG]: configPath,
+        [ENV_VAR_RELAY_DIR]: relayDir,
+      },
+      io: eofResetIo.io,
+      runWrangler: async () => {
+        deleteAttempted = true;
+        return { exitCode: CLI_EXIT_OK, stdout: "", stderr: "" };
+      },
+    });
+    expect(eofResetCode).toBe(CLI_EXIT_ERROR);
+    expect(deleteAttempted).toBe(false);
     expect(await loadStoredConfig(configPath)).not.toBeNull();
   });
 });

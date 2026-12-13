@@ -35,6 +35,8 @@ const EXPECTED_TWO_REQUESTS = 2;
 const INVALID_UTF8_BYTES = new Uint8Array([0xff, 0xfe, 0xfd]);
 const OVERSIZED_EXTRA_BYTES = 32;
 const CLOSE_REASON_DISCONNECTED = "Network drop";
+const SESSION_ID_ALPHA = "11111111-1111-4111-8111-111111111111";
+const SESSION_ID_BETA = "22222222-2222-4222-8222-222222222222";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -352,5 +354,100 @@ describe("Hibernating Durable Object and hot-swap concurrency", () => {
     expect(((await response.json()) as JsonRpcSuccessResponse).result).toEqual({
       healthy: true,
     });
+  });
+
+  it("rejects stale reconnects with 4001 across hibernation without replacing the newer active CLI session", async () => {
+    const harness = createRelayHarness();
+    const firstSession = await harness.connectCli({
+      sessionId: SESSION_ID_ALPHA,
+    });
+
+    const secondSession = await harness.connectCli({
+      sessionId: SESSION_ID_BETA,
+    });
+    expect(firstSession.serverSocket.closeCalls).toEqual([
+      {
+        code: WS_CLOSE_REPLACED_BY_NEW_SESSION,
+        reason: WS_CLOSE_REASON_REPLACED,
+      },
+    ]);
+    expect(secondSession.serverSocket.closeCalls).toEqual([]);
+
+    const hibernated = harness.simulateHibernation();
+
+    const staleReconnect = await harness.connectCli({
+      sessionId: SESSION_ID_ALPHA,
+      reconnect: true,
+    });
+    expect(staleReconnect.serverSocket.closeCalls).toEqual([
+      {
+        code: WS_CLOSE_REPLACED_BY_NEW_SESSION,
+        reason: WS_CLOSE_REASON_REPLACED,
+      },
+    ]);
+    expect(secondSession.serverSocket.closeCalls).toEqual([]);
+
+    const mcpPromise = harness.sendMcp({
+      jsonrpc: JSON_RPC_VERSION,
+      id: REQUEST_ID_A,
+      method: MCP_METHOD_PING,
+    });
+    await vi.waitFor(() => {
+      expect(secondSession.serverSocket.sentMessages).toHaveLength(ONE);
+    });
+    const forwarded = JSON.parse(
+      String(secondSession.serverSocket.sentMessages[ZERO]),
+    ) as RelayRequestEnvelope;
+    const reply: RelayResponseEnvelope = {
+      type: RELAY_ENVELOPE_MCP_RESPONSE,
+      requestId: forwarded.requestId,
+      payload: {
+        jsonrpc: JSON_RPC_VERSION,
+        id: REQUEST_ID_A,
+        result: { owner: SESSION_ID_BETA },
+      },
+    };
+    await hibernated.webSocketMessage(
+      secondSession.serverSocket as unknown as WebSocket,
+      JSON.stringify(reply),
+    );
+    const mcpResponse = await mcpPromise;
+    expect(mcpResponse.status).toBe(HTTP_STATUS_OK);
+    expect(((await mcpResponse.json()) as JsonRpcSuccessResponse).result).toEqual({
+      owner: SESSION_ID_BETA,
+    });
+
+    const validReconnect = await harness.connectCli({
+      sessionId: SESSION_ID_BETA,
+      reconnect: true,
+    });
+    expect(secondSession.serverSocket.closeCalls).toEqual([
+      {
+        code: WS_CLOSE_REPLACED_BY_NEW_SESSION,
+        reason: WS_CLOSE_REASON_REPLACED,
+      },
+    ]);
+    expect(validReconnect.serverSocket.closeCalls).toEqual([]);
+
+    const legacyLatch = await harness.connectCli();
+    expect(validReconnect.serverSocket.closeCalls).toEqual([
+      {
+        code: WS_CLOSE_REPLACED_BY_NEW_SESSION,
+        reason: WS_CLOSE_REASON_REPLACED,
+      },
+    ]);
+    expect(legacyLatch.serverSocket.closeCalls).toEqual([]);
+
+    const staleAfterLegacy = await harness.connectCli({
+      sessionId: SESSION_ID_BETA,
+      reconnect: true,
+    });
+    expect(staleAfterLegacy.serverSocket.closeCalls).toEqual([
+      {
+        code: WS_CLOSE_REPLACED_BY_NEW_SESSION,
+        reason: WS_CLOSE_REASON_REPLACED,
+      },
+    ]);
+    expect(legacyLatch.serverSocket.closeCalls).toEqual([]);
   });
 });
