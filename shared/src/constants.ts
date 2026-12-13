@@ -1,0 +1,106 @@
+export const MCP_PROTOCOL_VERSION = "2025-03-26";
+export const JSON_RPC_VERSION = "2.0";
+export const SERVER_NAME = "dirpeek";
+export const SERVER_VERSION = "0.1.0";
+
+export const PARSE_ERROR = -32700;
+export const INVALID_REQUEST = -32600;
+export const METHOD_NOT_FOUND = -32601;
+export const INVALID_PARAMS = -32602;
+export const INTERNAL_ERROR = -32603;
+export const WORKSPACE_OFFLINE = -32001;
+
+export const JSON_RPC_ERROR_CODES = {
+  PARSE_ERROR,
+  INVALID_REQUEST,
+  METHOD_NOT_FOUND,
+  INVALID_PARAMS,
+  INTERNAL_ERROR,
+  WORKSPACE_OFFLINE,
+} as const;
+
+export const HTTP_STATUS_OK = 200;
+export const HTTP_STATUS_ACCEPTED = 202;
+export const HTTP_STATUS_BAD_REQUEST = 400;
+export const HTTP_STATUS_UNAUTHORIZED = 401;
+export const HTTP_STATUS_FORBIDDEN = 403;
+export const HTTP_STATUS_NOT_FOUND = 404;
+export const HTTP_STATUS_METHOD_NOT_ALLOWED = 405;
+export const HTTP_STATUS_SERVICE_UNAVAILABLE = 503;
+
+export const MCP_METHOD_INITIALIZE = "initialize";
+export const MCP_METHOD_INITIALIZED_NOTIFICATION = "notifications/initialized";
+export const MCP_METHOD_PING = "ping";
+export const MCP_METHOD_TOOLS_LIST = "tools/list";
+export const MCP_METHOD_TOOLS_CALL = "tools/call";
+
+export const TOOL_TREE = "tree";
+export const TOOL_SEARCH = "search";
+export const TOOL_READ_LINES = "read_lines";
+export const TOOL_GIT_DIFF = "git_diff";
+
+export const ALLOWED_TOOL_NAMES = [
+  TOOL_TREE,
+  TOOL_SEARCH,
+  TOOL_READ_LINES,
+  TOOL_GIT_DIFF,
+] as const;
+
+export const DEFAULT_TREE_DEPTH = 4;
+export const MAX_TREE_DEPTH = 8;
+export const DEFAULT_TREE_ENTRIES = 200;
+export const MAX_TREE_ENTRIES = 500;
+
+export const DEFAULT_SEARCH_MAX_HITS = 50;
+export const MAX_SEARCH_HITS = 100;
+export const DEFAULT_SEARCH_CONTEXT_LINES = 2;
+export const MAX_SEARCH_CONTEXT_LINES = 5;
+
+export const MAX_READ_BATCH_ITEMS = 8;
+export const DEFAULT_READ_LINES_LIMIT = 200;
+export const MAX_LINES_PER_FILE = 400;
+
+export const DEFAULT_RESPONSE_BYTE_BUDGET = 65536;
+export const MAX_RESPONSE_BYTE_BUDGET = 98304;
+
+export const MAX_SCANNABLE_FILE_BYTES = 1048576;
+export const BINARY_SNIFF_BYTES = 8192;
+
+export const GIT_DIFF_TIMEOUT_MS = 5000;
+
+export const SECRET_DENYLIST_PATTERNS = [
+  ".env",
+  ".env.*",
+  "*.pem",
+  "*.key",
+  "*.p12",
+  "*.pfx",
+  "id_rsa*",
+  "id_ed25519*",
+  "credentials.json",
+  ".git",
+  "node_modules",
+] as const;
+
+export const SECRET_DENIED_DIRECTORIES = [
+  ".git",
+  "node_modules",
+] as const;
+
+export const SECRET_DENIED_EXACT_NAMES = [
+  ".env",
+  "credentials.json",
+] as const;
+
+export const SECRET_DENIED_PREFIXES = [
+  ".env.",
+  "id_rsa",
+  "id_ed25519",
+] as const;
+
+export const SECRET_DENIED_SUFFIXES = [
+  ".pem",
+  ".key",
+  ".p12",
+  ".pfx",
+] as const;

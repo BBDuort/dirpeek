@@ -4,7 +4,7 @@
 
 `dirpeek` is a lightweight, strictly read-only local-to-web folder bridge. Its built-in Cloudflare Worker and Durable Object WebSocket relay connect a local CLI to web AI clients. The goal is to eliminate Repomix context bloat and multi-turn usage waste through one-turn native MCP access, with a Phase 2 zero-JS HTML browser-agent view.
 
-The repository is at Phase 0: governance and documentation only. Do not create `cli/` or `relay/` application code during the bootstrap task. The CLI runtime must be selected before Milestone 1.
+The repository uses a locked npm workspaces TypeScript/Node.js monorepo stack (Node 20+, ESM, strict TypeScript, Vitest) with `@dirpeek/shared` (`shared/`) and `@dirpeek/cli` (`cli/`). Milestone 1 implements the local read-only engine, hardwired security fence, bounded MCP tools, and JSON-RPC dispatcher; `relay/` (Milestone 2) and the interactive CLI/WebSocket daemon (Milestone 3) are subsequent milestones.
 
 ## Read-only invariant: non-negotiable
 
@@ -32,4 +32,4 @@ Never expose file-writing, patching, deleting, or shell-execution tools to remot
 
 ## Verification discipline
 
-Before reporting completion, run all relevant typechecks, linters, and test suites available for the change. Never claim a check passed unless it actually ran. Explicitly identify checks that are unavailable or inapplicable. Phase 0 has no application code or configured application checks; verify repository contents, text encoding, line endings, license completeness, and Git state instead.
+Before reporting completion, run all relevant typechecks, linters, and test suites available for the change (`npm run typecheck` and `npm test`), plus source-hygiene verification confirming zero comments in TypeScript source and test files. Never claim a check passed unless it actually ran. Explicitly identify checks that are unavailable or inapplicable.
