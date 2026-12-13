@@ -1,0 +1,21 @@
+{
+  "name": "@dirpeek/relay",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "dependencies": {
+    "@dirpeek/shared": "*"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261210.1"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  }
+}

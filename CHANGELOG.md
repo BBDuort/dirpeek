@@ -16,6 +16,10 @@ Release entries are prepared manually only upon explicit user request immediatel
 - Relay health response, ping, pong, and error envelope types, plus discriminated envelope unions for each transport direction.
 - `RELAY_TIMEOUT` JSON-RPC error code and HTTP status constants for no content, oversized payloads, required upgrades, and gateway timeouts.
 - Four shared relay contract tests covering exported routes and statuses, operational bounds, security headers, and health and envelope shapes.
+- Milestone 2A `@dirpeek/relay` Cloudflare Worker and Hibernating Durable Object, with Wrangler binding and `new_sqlite_classes` migration configuration.
+- Streamable HTTP MCP forwarding over the CLI WebSocket, with request correlation, notification acceptance, workspace-offline responses, and request timeouts.
+- Hibernating CLI socket recovery, automatic ping/pong responses, and session replacement that closes the previous socket and immediately fails its pending requests.
+- Nineteen relay tests covering routing, authentication, MCP forwarding, payload limits, timeouts, hibernation, and session replacement using a Node test shim for `cloudflare:workers`.
 
 ### Changed
 
@@ -23,8 +27,12 @@ Release entries are prepared manually only upon explicit user request immediatel
 - Moved relay request and response envelope interfaces into `shared/src/relayTypes.ts`; exported relay constants and types through the shared package entry point.
 - Included shared tests in TypeScript checking and the Vitest test suite.
 - Expanded architecture documentation with the planned Milestone 2 relay protocol and security requirements, including authentication, HTTP responses, hibernation, session replacement, and in-memory forwarding.
+- Registered `relay` as the third npm workspace, added Cloudflare Workers type definitions, and included relay source and tests in workspace typechecking and the Vitest suite.
+- Updated README and architecture documentation to describe the implemented Milestone 2A relay and its module boundaries.
 
 ### Security
 
 - Hardwired local security fence combining `pathGuard`, `secretDenylist`, root and nested `.gitignore` filtering, `binaryGuard`, and `workspaceFence` to reject traversal, symlink escapes, secrets, ignored paths, and binary reads.
 - Constrained, shell-free `git_diff` execution with external diff helpers and text conversion disabled, filtering secret, ignored, and binary diff sections before returning output.
+- Relay authentication fails closed without `DIRPEEK_SECRET`, compares SHA-256 token digests without early byte exits, accepts MCP Bearer or path tokens, and rejects query-string credentials; MCP forwarding strips authentication secrets.
+- Relay routing defaults to empty `404` responses, exposes minimal liveness at `/health`, and applies no-store and no-index headers. HTTP bodies and WebSocket frames have byte limits and runtime validation; forwarding uses memory without cloud storage or payload logging.

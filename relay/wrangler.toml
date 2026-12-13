@@ -1,0 +1,12 @@
+name = "dirpeek-relay"
+main = "src/index.ts"
+compatibility_date = "2025-03-26"
+
+[durable_objects]
+bindings = [
+  { name = "RELAY_DO", class_name = "DirpeekRelayDurableObject" }
+]
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["DirpeekRelayDurableObject"]
