@@ -178,15 +178,3 @@ export interface GitDiffToolOutput {
   excludedFiles: number;
   message?: string;
 }
-
-export interface RelayRequestEnvelope {
-  type: "mcp_request";
-  requestId: string;
-  payload: JsonRpcRequest;
-}
-
-export interface RelayResponseEnvelope {
-  type: "mcp_response";
-  requestId: string;
-  payload: JsonRpcResponse | null;
-}

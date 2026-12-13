@@ -8,7 +8,7 @@ This document describes the architecture of `dirpeek`. **Milestone 1** is implem
 
 | Component | Status | Responsibility |
 | --- | --- | --- |
-| `shared/` (`@dirpeek/shared`) | Implemented (Milestone 1) | Shared protocol constants (`shared/src/constants.ts`), JSON-RPC 2.0 / MCP contracts, tool input/output types, and forward-compatible relay envelopes (`shared/src/types.ts`). |
+| `shared/` (`@dirpeek/shared`) | Implemented (Milestone 1 + Milestone 2 contracts) | Shared protocol constants (`shared/src/constants.ts`), relay constants (`shared/src/relayConstants.ts`), JSON-RPC 2.0 / MCP contracts (`shared/src/types.ts`), and relay wire/HTTP contracts (`shared/src/relayTypes.ts`). |
 | `cli/` (`@dirpeek/cli`) | Implemented (Milestone 1 engine) | Hardwired local security fence (`cli/src/security/`), 4 bounded read-only tools (`cli/src/tools/`), and MCP JSON-RPC dispatcher (`cli/src/mcp/`). Interactive daemon & WebSocket client belong to Milestone 3. |
 | `relay/` | Planned (Milestone 2) | TypeScript Cloudflare Worker plus a Durable Object using WebSocket Hibernation. Accepts the local CLI's outbound WebSocket on `/ws` and bridges inbound Streamable HTTP MCP JSON-RPC requests on `/mcp` purely in memory. Phase 2 adds zero-JS HTML/plain-text endpoints under `/view/<ephemeral-token>/`. |
 
@@ -18,8 +18,10 @@ The CLI opens the outbound connection; no external tunnel binary is required. A 
 
 | Module | Responsibility |
 | --- | --- |
-| `shared/src/constants.ts` | Protocol version (`2025-03-26`), JSON-RPC version (`2.0`) and error codes, HTTP statuses, MCP method names, tool names, numeric resource caps, and secret denylist patterns. |
-| `shared/src/types.ts` | Strict TypeScript interfaces for JSON-RPC 2.0, MCP `initialize`/`tools/list`/`tools/call`, tool inputs/outputs, and Milestone 2 `RelayRequestEnvelope` / `RelayResponseEnvelope`. |
+| `shared/src/constants.ts` | Protocol version (`2025-03-26`), JSON-RPC version (`2.0`) and error codes (including `WORKSPACE_OFFLINE` and `RELAY_TIMEOUT`), HTTP statuses, MCP method names, tool names, numeric resource caps, and secret denylist patterns. |
+| `shared/src/relayConstants.ts` | Relay route paths (`/mcp`, `/ws`, `/health`), auth/CORS/security headers, operational payload/timeout limits (`MAX_RELAY_PAYLOAD_BYTES`, `RELAY_REQUEST_TIMEOUT_MS`), WebSocket hibernation heartbeat settings, close codes, envelope discriminants, and Durable Object singleton constants. |
+| `shared/src/types.ts` | Strict TypeScript interfaces for JSON-RPC 2.0, MCP `initialize`/`tools/list`/`tools/call`, and tool inputs/outputs. |
+| `shared/src/relayTypes.ts` | Strict TypeScript interfaces for `RelayHealthResponse` and the discriminated `RelayEnvelope` union (`RelayRequestEnvelope`, `RelayResponseEnvelope`, `RelayPingEnvelope`, `RelayPongEnvelope`, `RelayErrorEnvelope`). |
 | `cli/src/constants.ts` | Local numeric bounds, UTF-8/binary sniff thresholds, Git command constants, and `BINARY_FILE_EXTENSIONS`. |
 | `cli/src/errors.ts` | `SecurityFenceError`, `InvalidParamsError`, and `ToolExecutionError`. |
 | `cli/src/security/pathGuard.ts` | Canonical `fs.realpath` containment checks, null-byte/`..`/external-absolute rejection, symlink escape detection, and POSIX relative path normalization. |
@@ -69,7 +71,17 @@ Exactly four tools are exposed (`MCP_PROTOCOL_VERSION = "2025-03-26"`):
 | `read_lines` | `{ items: Array<{ path: string, startLine?: integer (>=1), endLine?: integer (>=startLine) }> (1..8 items) }` | `{ items: [{ path, startLine, endLine, totalLines, content, truncated, nextStartLine? }], truncated, remainingItems, byteLength }` |
 | `git_diff` | `{ staged?: boolean (default false), paths?: string[], maxBytes?: integer (1..98304, default 65536) }` | `{ isGitRepository, staged, diff, truncated, byteLength, excludedFiles, message? }` |
 
-JSON-RPC error codes: `PARSE_ERROR (-32700)`, `INVALID_REQUEST (-32600)`, `METHOD_NOT_FOUND (-32601)`, `INVALID_PARAMS (-32602)`, `INTERNAL_ERROR (-32603)`, and `WORKSPACE_OFFLINE (-32001)`.
+JSON-RPC error codes: `PARSE_ERROR (-32700)`, `INVALID_REQUEST (-32600)`, `METHOD_NOT_FOUND (-32601)`, `INVALID_PARAMS (-32602)`, `INTERNAL_ERROR (-32603)`, `WORKSPACE_OFFLINE (-32001)`, and `RELAY_TIMEOUT (-32002)`.
+
+## Milestone 2 Cloudflare Relay Protocol & Security Contract
+
+The Cloudflare Worker + Durable Object relay (`relay/`) and Milestone 3 CLI transport share the constants and types in `shared/src/relayConstants.ts` and `shared/src/relayTypes.ts`:
+
+- **Route Surface & Dark Default:** Only `/mcp` (plus `/mcp/<secret>`), `/ws`, and `GET /health` exist. Every unknown path fails closed with a dark `404` (`HTTP_STATUS_NOT_FOUND`, empty body, no banners, no stack details, no info leak) and security headers; disallowed HTTP methods return `405` (`HTTP_STATUS_METHOD_NOT_ALLOWED`). `GET /health` returns `200` with `RelayHealthResponse` (`{ "ok": true }`) only — strictly liveness, never exposing CLI connection state, versions, or secrets.
+- **Authentication:** The shared secret is stored in Cloudflare Wrangler secret `DIRPEEK_SECRET` (`RELAY_SECRET_ENV_VAR`). `/mcp` accepts either `Authorization: Bearer <secret>` or path token `/mcp/<secret>` using constant-time comparison; query-string tokens are explicitly rejected (`401`). `/ws` requires `Authorization: Bearer <secret>` (constant-time) and a WebSocket upgrade (`426 Upgrade Required` if missing).
+- **Streamable HTTP MCP (`2025-03-26`):** `POST /mcp` enforces `MAX_RELAY_PAYLOAD_BYTES` (`262144` bytes, returning `413 Payload Too Large` when exceeded), returns JSON-RPC `PARSE_ERROR (-32700)` on malformed JSON, HTTP `202 Accepted` with an empty body for notifications (`notifications/initialized`), JSON-RPC `200` for requests, `WORKSPACE_OFFLINE (-32001)` (`503`) when no CLI is connected, and `RELAY_TIMEOUT (-32002)` (`504`) if the CLI does not respond within `RELAY_REQUEST_TIMEOUT_MS` (`15000` ms). Responses include `Cache-Control: no-store` and `X-Robots-Tag: noindex, nofollow, noarchive` (`RELAY_SECURITY_HEADERS`), and `OPTIONS /mcp` returns `204 No Content` with CORS headers.
+- **Hibernating Durable Object & Hot-Swap:** A singleton Durable Object (`RELAY_DO_SINGLETON_NAME = "default"`) maintains at most one active CLI WebSocket using Cloudflare's WebSocket Hibernation API (`ctx.acceptWebSocket`) with auto-response `ping`/`pong` (`RELAY_WS_PING_MESSAGE` / `RELAY_WS_PONG_MESSAGE`, `RELAY_WS_HEARTBEAT_INTERVAL_MS = 30000`). Frames use the `RelayEnvelope` union correlated by `requestId`. When a new authenticated `/ws` connection arrives, it cleanly closes any previous socket with `WS_CLOSE_REPLACED_BY_NEW_SESSION (4001)` and immediately fails any orphaned in-flight requests with `WORKSPACE_OFFLINE (-32001)` instead of hanging until timeout.
+- **Zero Cloud Storage:** In-memory forwarding only; no file contents, tool payloads, workspace paths, or secrets are written to Durable Object storage, KV, R2, D1, or cloud logs.
 
 ## Milestone roadmap
 
