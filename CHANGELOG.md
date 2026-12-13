@@ -4,6 +4,29 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 ## [Unreleased]
 
+## [v0.2.0] - 2026-12-14
+
+### Added
+
+- Interactive `dirpeek setup` automates Cloudflare authentication, relay deployment, random secret generation and upload, health verification, local configuration persistence, and sticky MCP URL clipboard copy.
+- `dirpeek url` displays a masked endpoint by default; `--copy` copies the real sticky MCP URL without printing the token, and `--reveal` explicitly prints it. Added setup and URL help commands and argument validation.
+- Package-relative relay directory lookup with a `DIRPEEK_RELAY_DIR` override, allowing setup from directories outside the repository.
+- Shell-free Wrangler runner resolving its JavaScript entrypoint through Node, with captured, interactive, and streamed output modes; authentication detection, ANSI stripping, and workers.dev URL extraction.
+- Relay health verification with request timeouts, bounded retries, and validation of HTTP 200 and `{ ok: true }`.
+- Cross-platform clipboard support using `clip.exe`, `pbcopy`, or Linux clipboard utilities, with timeouts and graceful fallback when unavailable.
+- Sticky MCP URL construction with URL-encoded secrets and a relay health URL helper.
+- Sixteen setup tests covering argument parsing, help, Wrangler output and entrypoint resolution, relay lookup, clipboard selection, setup success and failure paths, secret redaction, health retries, and URL display/copy/reveal modes.
+
+### Changed
+
+- Aligned root, shared, CLI, and relay package versions, lockfile entries, and `SERVER_VERSION` to `0.2.0`.
+- Updated README and architecture documentation for automated setup and URL retrieval, and security documentation for the v0.2.0 local setup and credential-handling boundary. Automatic first-run onboarding and Phase 2 `/view/` remain planned.
+
+### Security
+
+- Setup pipes the generated relay secret to Wrangler through stdin and redacts both raw and URL-encoded secret forms from setup error messages. Setup summaries mask the secret.
+- Automated setup rejects non-interactive execution before invoking Wrangler; the existing `dirpeek init` workflow remains available for headless configuration.
+
 ## [v0.1.0] - 2026-12-13
 
 ### Added

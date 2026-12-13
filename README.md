@@ -2,7 +2,7 @@
 
 A plug-and-play, strictly read-only local folder bridge for web AIs: cut Repomix context bloat through native MCP, without external tunnel binaries.
 
-**Status: Early development — Milestone 1 (Local Read-Only Engine, Hardwired Security Fence, and Diet MCP Dispatcher), Milestone 2 (2A + 2B: Cloudflare Worker + Hibernating Durable Object Relay, Streamable HTTP CORS Polish, Wrangler/`workerd` Verification, and Self-Host Deploy Guide), and Milestone 3 (3A + 3B: Node 20+ `dist/` Build Pipeline, Outbound WebSocket Relay Client, Live `.gitignore` Reload, Fail-Fast `401` Auth, Sticky `dirpeek init` Config, Runnable `dirpeek` Binary, Hot-Swap Folder Latching, and Live Terminal Audit Feed) are complete.** Milestone 4 (Phase 2 `/view/` zero-JS HTML surface for browser-based agents) is next.
+**Status: Early development — Milestone 1 (Local Read-Only Engine, Hardwired Security Fence, and Diet MCP Dispatcher), Milestone 2 (2A + 2B: Cloudflare Worker + Hibernating Durable Object Relay, Streamable HTTP CORS Polish, Wrangler/`workerd` Verification, and Self-Host Deploy Guide), and Milestone 3 (3A + 3B: Node 20+ `dist/` Build Pipeline, Outbound WebSocket Relay Client, Live `.gitignore` Reload, Fail-Fast `401` Auth, Sticky `dirpeek init` Config, Runnable `dirpeek` Binary, Hot-Swap Folder Latching, and Live Terminal Audit Feed) are complete.** Milestone 4A (`dirpeek setup` and `dirpeek url`) is implemented for v0.2.0. Automatic first-run onboarding (Pass 4B) and Phase 2 `/view/` remain planned.
 
 ## Quickstart & Usage
 
@@ -25,6 +25,24 @@ dirpeek --version
 ### 2. Self-host your private Cloudflare relay (Free Tier)
 
 `@dirpeek/relay` runs on the **Cloudflare Workers Free Tier** using a SQLite-backed Hibernating Durable Object (`new_sqlite_classes` in [relay/wrangler.toml](relay/wrangler.toml)) with zero cloud file storage.
+
+#### Automated setup (`dirpeek setup`)
+
+Run the guided local setup command from any directory to sign in to Cloudflare (if needed), deploy your private relay Worker, generate and upload `DIRPEEK_SECRET` via stdin, verify `/health`, save your config, and copy your sticky MCP URL to the clipboard:
+
+```bash
+dirpeek setup
+```
+
+Retrieve your sticky MCP URL anytime:
+
+```bash
+dirpeek url          # Masked URL (safe for screen-sharing)
+dirpeek url --copy   # Copy real sticky MCP URL to clipboard without printing it
+dirpeek url --reveal # Print real sticky MCP URL to stdout
+```
+
+#### Manual setup (`wrangler` + `dirpeek init`)
 
 ```bash
 npx wrangler login

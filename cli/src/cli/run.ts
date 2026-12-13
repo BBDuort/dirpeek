@@ -6,6 +6,8 @@ import { CLI_EXIT_ERROR, CLI_EXIT_OK } from "./constants.js";
 import {
   formatHelpText,
   formatInitHelpText,
+  formatSetupHelpText,
+  formatUrlHelpText,
   formatVersionText,
   redactSecretFromText,
 } from "./format.js";
@@ -14,7 +16,9 @@ import {
   createProcessSignalRegistrar,
   runLatchCommand,
 } from "./latchCommand.js";
+import { runSetupCommand } from "./setupCommand.js";
 import type { CliIo, CliRunDependencies } from "./types.js";
+import { runUrlCommand } from "./urlCommand.js";
 
 function createDefaultIo(): CliIo {
   return {
@@ -55,6 +59,16 @@ export async function runCli(
         return CLI_EXIT_OK;
       }
 
+      case "setup_help": {
+        writeLine(io.stdout, formatSetupHelpText());
+        return CLI_EXIT_OK;
+      }
+
+      case "url_help": {
+        writeLine(io.stdout, formatUrlHelpText());
+        return CLI_EXIT_OK;
+      }
+
       case "version": {
         writeLine(io.stdout, formatVersionText());
         return CLI_EXIT_OK;
@@ -67,6 +81,41 @@ export async function runCli(
           platform,
           homeDir,
           io,
+        });
+      }
+
+      case "setup": {
+        return await runSetupCommand({
+          env,
+          platform,
+          homeDir,
+          io,
+          ...(deps.runWrangler !== undefined
+            ? { runWrangler: deps.runWrangler }
+            : {}),
+          ...(deps.fetchImpl !== undefined
+            ? { fetchImpl: deps.fetchImpl }
+            : {}),
+          ...(deps.copyToClipboard !== undefined
+            ? { copyToClipboard: deps.copyToClipboard }
+            : {}),
+          ...(deps.generateSecret !== undefined
+            ? { generateSecret: deps.generateSecret }
+            : {}),
+          ...(deps.sleep !== undefined ? { sleep: deps.sleep } : {}),
+        });
+      }
+
+      case "url": {
+        return await runUrlCommand({
+          command,
+          env,
+          platform,
+          homeDir,
+          io,
+          ...(deps.copyToClipboard !== undefined
+            ? { copyToClipboard: deps.copyToClipboard }
+            : {}),
         });
       }
 

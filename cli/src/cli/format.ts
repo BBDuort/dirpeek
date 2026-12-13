@@ -24,6 +24,7 @@ import {
   AUDIT_STATUS_OK_LABEL,
   CLI_TIMESTAMP_TIME_END,
   CLI_TIMESTAMP_TIME_START,
+  ENV_VAR_RELAY_DIR,
   MASKED_SECRET_DISPLAY,
   TERMINAL_CONTROL_PATTERN,
 } from "./constants.js";
@@ -62,7 +63,9 @@ export function formatHelpText(): string {
     "",
     "Usage:",
     "  dirpeek [directory]         Latch a folder to your Cloudflare relay (default: current directory)",
-    "  dirpeek init [options]      Configure relay URL and DIRPEEK_SECRET",
+    "  dirpeek setup               Deploy your private Cloudflare relay and configure dirpeek automatically",
+    "  dirpeek url [options]       Show, copy, or reveal your sticky MCP URL",
+    "  dirpeek init [options]      Manually configure relay URL and DIRPEEK_SECRET",
     "  dirpeek --help | -h         Show this help message",
     "  dirpeek --version | -v      Show version",
     "",
@@ -70,6 +73,7 @@ export function formatHelpText(): string {
     "  DIRPEEK_CONFIG              Override path to config.json",
     "  DIRPEEK_RELAY_URL           Override configured relay URL",
     `  ${RELAY_SECRET_ENV_VAR}              Override configured relay secret`,
+    `  ${ENV_VAR_RELAY_DIR}           Override path to the relay directory for setup`,
   ].join(NEWLINE_CHAR);
 }
 
@@ -83,6 +87,66 @@ export function formatInitHelpText(): string {
     "  --secret <secret>           Existing DIRPEEK_SECRET matching your Cloudflare Worker",
     "  --generate-secret           Generate a new 32-byte random hex secret",
     "  --help | -h                 Show this help message",
+  ].join(NEWLINE_CHAR);
+}
+
+export function formatSetupHelpText(): string {
+  return [
+    "Usage:",
+    "  dirpeek setup [--help | -h]",
+    "",
+    "Automatically signs in to Cloudflare (if needed), deploys your private",
+    "dirpeek relay Worker on the free tier, generates and uploads DIRPEEK_SECRET,",
+    "verifies relay health, saves local configuration, and copies your sticky MCP URL.",
+    "",
+    "Options:",
+    "  --help | -h                 Show this help message",
+  ].join(NEWLINE_CHAR);
+}
+
+export function formatUrlHelpText(): string {
+  return [
+    "Usage:",
+    "  dirpeek url [--copy | --reveal | --help | -h]",
+    "",
+    "Options:",
+    "  (default)                   Show masked sticky MCP URL (safe for screen-sharing)",
+    "  --copy                      Copy your real sticky MCP URL to the system clipboard",
+    "  --reveal                    Print your real sticky MCP URL to stdout",
+    "  --help | -h                 Show this help message",
+  ].join(NEWLINE_CHAR);
+}
+
+export function formatMaskedUrlOutput(relayUrl: string): string {
+  const mcpShape = buildRelayMcpEndpointShape(relayUrl);
+  return [
+    mcpShape,
+    "Tip: run \"dirpeek url --copy\" to copy your full URL to the clipboard, or \"dirpeek url --reveal\" to print it.",
+  ].join(NEWLINE_CHAR);
+}
+
+export function formatSetupSummary(params: {
+  readonly configPath: string;
+  readonly relayUrl: string;
+  readonly copiedToClipboard: boolean;
+}): string {
+  const httpBase = buildRelayHttpBaseUrl(params.relayUrl);
+  const mcpShape = buildRelayMcpEndpointShape(params.relayUrl);
+  const clipboardLine = params.copiedToClipboard
+    ? "Clipboard: Sticky MCP URL copied! Paste it directly into your web AI client."
+    : "Clipboard: Automatic copy unavailable on this system. Run \"dirpeek url --reveal\" to view your full URL.";
+
+  return [
+    "dirpeek setup complete!",
+    `Relay:     ${httpBase}`,
+    `MCP URL:   ${mcpShape}`,
+    `Config:    ${params.configPath}`,
+    clipboardLine,
+    "",
+    "Next steps:",
+    "  1. Paste your sticky MCP URL into your web AI client (one-time setup).",
+    "  2. Run \"dirpeek\" inside any project folder to latch it (strictly read-only).",
+    "  3. Anytime you need the URL again, run \"dirpeek url --copy\" or \"dirpeek url --reveal\".",
   ].join(NEWLINE_CHAR);
 }
 

@@ -11,11 +11,13 @@ export const HEX_ENCODING = "hex";
 
 export const ENV_VAR_CONFIG = "DIRPEEK_CONFIG";
 export const ENV_VAR_RELAY_URL = "DIRPEEK_RELAY_URL";
+export const ENV_VAR_RELAY_DIR = "DIRPEEK_RELAY_DIR";
 export const ENV_VAR_APPDATA = "APPDATA";
 export const ENV_VAR_XDG_CONFIG_HOME = "XDG_CONFIG_HOME";
 
 export const PLATFORM_WIN32 = "win32";
 export const PLATFORM_DARWIN = "darwin";
+export const PLATFORM_LINUX = "linux";
 
 export const CONFIG_DIR_NAME = "dirpeek";
 export const CONFIG_FILE_NAME = "config.json";
@@ -34,6 +36,8 @@ export const MASKED_SECRET_DISPLAY = "****";
 export const TERMINAL_CONTROL_PATTERN = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g;
 
 export const COMMAND_INIT = "init";
+export const COMMAND_SETUP = "setup";
+export const COMMAND_URL = "url";
 export const COMMAND_HELP = "help";
 export const FLAG_HELP_LONG = "--help";
 export const FLAG_HELP_SHORT = "-h";
@@ -44,6 +48,8 @@ export const FLAG_RELAY_URL_PREFIX = "--relay-url=";
 export const FLAG_SECRET = "--secret";
 export const FLAG_SECRET_PREFIX = "--secret=";
 export const FLAG_GENERATE_SECRET = "--generate-secret";
+export const FLAG_COPY = "--copy";
+export const FLAG_REVEAL = "--reveal";
 export const FLAG_PREFIX = "-";
 
 export const SIGNAL_SIGINT: NodeJS.Signals = "SIGINT";
@@ -83,5 +89,9 @@ export const ERROR_MESSAGE_NON_INTERACTIVE_INIT_ARGS =
   "Non-interactive init requires --relay-url and either --secret or --generate-secret.";
 export const ERROR_MESSAGE_CONFLICTING_SECRET_FLAGS =
   "Cannot combine --secret with --generate-secret.";
+export const ERROR_MESSAGE_CONFLICTING_URL_FLAGS =
+  "Cannot combine --copy with --reveal.";
 export const ERROR_MESSAGE_EMPTY_RELAY_URL_INPUT =
   "Relay URL is required.";
+export const ERROR_MESSAGE_CLIPBOARD_UNAVAILABLE =
+  "Could not access a system clipboard utility. Run \"dirpeek url --reveal\" to display your sticky MCP URL.";

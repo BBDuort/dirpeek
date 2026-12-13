@@ -2,6 +2,7 @@ import {
   AUTH_BEARER_PREFIX,
   HEADER_AUTHORIZATION,
   RELAY_MCP_PATH_PREFIX,
+  RELAY_ROUTE_HEALTH,
   RELAY_ROUTE_WS,
   RELAY_SECRET_ENV_VAR,
 } from "@dirpeek/shared";
@@ -74,6 +75,21 @@ export function buildRelayHttpBaseUrl(relayUrl: string): string {
 
 export function buildRelayMcpEndpointShape(relayUrl: string): string {
   return `${buildRelayHttpBaseUrl(relayUrl)}${RELAY_MCP_PATH_PREFIX}<${RELAY_SECRET_ENV_VAR}>`;
+}
+
+export function buildRelayStickyMcpUrl(
+  relayUrl: string,
+  secret: string,
+): string {
+  const trimmedSecret = secret.trim();
+  if (trimmedSecret.length === ZERO) {
+    throw new Error(ERROR_MESSAGE_EMPTY_RELAY_SECRET);
+  }
+  return `${buildRelayHttpBaseUrl(relayUrl)}${RELAY_MCP_PATH_PREFIX}${encodeURIComponent(trimmedSecret)}`;
+}
+
+export function buildRelayHealthUrl(relayUrl: string): string {
+  return `${buildRelayHttpBaseUrl(relayUrl)}${RELAY_ROUTE_HEALTH}`;
 }
 
 export function buildRelayAuthHeaders(
