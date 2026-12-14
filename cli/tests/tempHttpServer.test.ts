@@ -499,8 +499,7 @@ describe("Local loopback Streamable HTTP MCP server", () => {
       const treeBody = (await treeRes.json()) as JsonRpcSuccessResponse;
       const treeResult = treeBody.result as McpToolCallResult;
       expect(treeResult.isError).toBeUndefined();
-      expect(treeResult.content[TEST_FIRST_INDEX]?.text).toContain("notes.txt");
-      expect(treeResult.content[TEST_FIRST_INDEX]?.text).not.toContain(".env");
+      expect(treeResult.content[TEST_FIRST_INDEX]?.text).toBe(".\n  src/\n    notes.txt");
 
       const readRes = await postJson(
         mode.url,
@@ -527,8 +526,8 @@ describe("Local loopback Streamable HTTP MCP server", () => {
       const readBody = (await readRes.json()) as JsonRpcSuccessResponse;
       const readResult = readBody.result as McpToolCallResult;
       expect(readResult.isError).toBeUndefined();
-      expect(readResult.content[TEST_FIRST_INDEX]?.text).toContain(
-        "line one hello",
+      expect(readResult.content[TEST_FIRST_INDEX]?.text).toBe(
+        "=== src/notes.txt [L1-2/2] ===\nL1: line one hello\nL2: line two unique-file-secret-marker",
       );
 
       const envRes = await postJson(

@@ -39,13 +39,11 @@ import {
   type McpInitializeResult,
   type McpToolCallResult,
   type McpToolsListResult,
-  type ReadLinesToolOutput,
   type RelayErrorEnvelope,
   type RelayPingEnvelope,
   type RelayPongEnvelope,
   type RelayRequestEnvelope,
   type RelayResponseEnvelope,
-  type TreeToolOutput,
 } from "@dirpeek/shared";
 import { ONE, UTF8_ENCODING, ZERO } from "../src/constants.js";
 import { createMcpDispatcher, type McpDispatcher } from "../src/mcp/dispatcher.js";
@@ -535,11 +533,7 @@ describe("outbound WebSocket relay client", () => {
     )) as RelayResponseEnvelope;
     const treeCallResult = (treeEnvelope.payload as JsonRpcSuccessResponse)
       .result as McpToolCallResult;
-    const treeOutput = JSON.parse(
-      treeCallResult.content[ZERO]?.text ?? "{}",
-    ) as TreeToolOutput;
-    expect(treeOutput.tree).toContain("app.ts");
-    expect(treeOutput.tree).not.toContain(".env");
+    expect(treeCallResult.content[ZERO]?.text).toBe(".\n  src/\n    app.ts");
 
     sendRelayRequest(conn, "req-read", {
       jsonrpc: JSON_RPC_VERSION,
@@ -558,10 +552,9 @@ describe("outbound WebSocket relay client", () => {
     )) as RelayResponseEnvelope;
     const readCallResult = (readEnvelope.payload as JsonRpcSuccessResponse)
       .result as McpToolCallResult;
-    const readOutput = JSON.parse(
-      readCallResult.content[ZERO]?.text ?? "{}",
-    ) as ReadLinesToolOutput;
-    expect(readOutput.items[ZERO]?.content).toContain("UNIQUE_FILE_BODY_LINE_ONE");
+    expect(readCallResult.content[ZERO]?.text).toBe(
+      "=== src/app.ts [L1-2/2] ===\nL1: UNIQUE_FILE_BODY_LINE_ONE\nL2: UNIQUE_FILE_BODY_LINE_TWO",
+    );
 
     sendRelayRequest(conn, "req-secret", {
       jsonrpc: JSON_RPC_VERSION,

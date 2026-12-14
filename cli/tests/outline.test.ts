@@ -474,9 +474,10 @@ describe("outline read-only tool", () => {
     const fence = await createWorkspaceFence(ws.root);
 
     const walkResult = await executeOutlineTool(fence, {});
-    expect(walkResult.outline).toBe("=== src/app.ts [typescript] ===\nL1 export function realApp()");
-    expect(walkResult.fileCount).toBe(ONE);
-    expect(walkResult.skippedFiles).toBe(FIVE);
+    const appOutline = "=== src/app.ts [typescript] ===\nL1 export function realApp()";
+    expect(walkResult.outline).toBe(`${appOutline}\n=== src/notes.md [markdown] ===\nL1 # Heading`);
+    expect(walkResult.fileCount).toBe(TWO);
+    expect(walkResult.skippedFiles).toBe(FOUR);
     const serializedWalk = JSON.stringify(walkResult);
     expect(serializedWalk).not.toContain(".env");
     expect(serializedWalk).not.toContain("ignored.ts");
@@ -489,7 +490,7 @@ describe("outline read-only tool", () => {
     expect(explicitDts.outline).toBe("=== src/types.d.ts [typescript] ===\nL1 export declare function typedApi(): void");
 
     const globFiltered = await executeOutlineTool(fence, { glob: "src/**/*.ts" });
-    expect(globFiltered.outline).toBe(walkResult.outline);
+    expect(globFiltered.outline).toBe(appOutline);
     expect(globFiltered.skippedFiles).toBe(TWO);
 
     await expect(

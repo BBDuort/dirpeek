@@ -37,6 +37,8 @@ import { executeOutlineTool } from "../tools/outline/index.js";
 import { executeReadLinesTool } from "../tools/readLines.js";
 import { executeSearchTool } from "../tools/search.js";
 import { executeTreeTool } from "../tools/tree.js";
+import { presentGitDiff, presentOutline, presentReadLines, presentTree } from "./present.js";
+import { presentSearch } from "./presentSearch.js";
 import {
   assertValidToolName,
   MCP_TOOL_DEFINITIONS,
@@ -89,12 +91,12 @@ function makeErrorResponse(
   };
 }
 
-function makeToolSuccessResult(payload: unknown): McpToolCallResult {
+function makeToolSuccessResult(text: string): McpToolCallResult {
   return {
     content: [
       {
         type: "text",
-        text: JSON.stringify(payload),
+        text,
       },
     ],
   };
@@ -156,27 +158,27 @@ async function handleToolsCall(
       case TOOL_TREE: {
         const input = validateTreeInput(rawArguments);
         const result = await executeTreeTool(fence, input);
-        return makeToolSuccessResult(result);
+        return makeToolSuccessResult(presentTree(result));
       }
       case TOOL_SEARCH: {
         const input = validateSearchInput(rawArguments);
         const result = await executeSearchTool(fence, input);
-        return makeToolSuccessResult(result);
+        return makeToolSuccessResult(presentSearch(result));
       }
       case TOOL_READ_LINES: {
         const input = validateReadLinesInput(rawArguments);
         const result = await executeReadLinesTool(fence, input);
-        return makeToolSuccessResult(result);
+        return makeToolSuccessResult(presentReadLines(result));
       }
       case TOOL_GIT_DIFF: {
         const input = validateGitDiffInput(rawArguments);
         const result = await executeGitDiffTool(fence, input);
-        return makeToolSuccessResult(result);
+        return makeToolSuccessResult(presentGitDiff(result, input.maxBytes));
       }
       case TOOL_OUTLINE: {
         const input = validateOutlineInput(rawArguments);
         const result = await executeOutlineTool(fence, input);
-        return makeToolSuccessResult(result);
+        return makeToolSuccessResult(presentOutline(result));
       }
     }
   } catch (error) {

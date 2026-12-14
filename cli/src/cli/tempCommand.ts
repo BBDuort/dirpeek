@@ -34,7 +34,7 @@ import {
   formatTempStartupBanner,
   redactSecretFromText,
 } from "./format.js";
-import { attachTempHotkeys } from "./tempHotkeys.js";
+import { attachSessionHotkeys } from "./sessionHotkeys.js";
 import type {
   CliIo,
   ClipboardCopier,
@@ -278,7 +278,7 @@ export async function runTempCommand(
     }
 
     if (params.io.isInteractive) {
-      detachHotkeys = attachTempHotkeys({
+      detachHotkeys = attachSessionHotkeys({
         stdin: params.io.stdin,
         onCopy: () => {
           if (shuttingDown || finished) {

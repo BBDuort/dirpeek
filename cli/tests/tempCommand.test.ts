@@ -23,7 +23,7 @@ import {
 } from "../src/cli/constants.js";
 import { CliConfigError, CliUsageError } from "../src/cli/errors.js";
 import { runCli } from "../src/cli/run.js";
-import type { RawModeCapableStream } from "../src/cli/tempHotkeys.js";
+import type { RawModeCapableStream } from "../src/cli/sessionHotkeys.js";
 import type { CliIo } from "../src/cli/types.js";
 import { NEWLINE_CHAR, ONE, ZERO } from "../src/constants.js";
 import {

@@ -249,7 +249,8 @@ export type OutlineLanguage =
   | "luau"
   | "go"
   | "c"
-  | "cpp";
+  | "cpp"
+  | "markdown";
 
 export type OutlineSymbolKind =
   | "function"
@@ -261,7 +262,8 @@ export type OutlineSymbolKind =
   | "enum"
   | "trait"
   | "impl"
-  | "namespace";
+  | "namespace"
+  | "section";
 
 export interface OutlineToolInput {
   subpath?: string;

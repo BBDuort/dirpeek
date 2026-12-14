@@ -24,6 +24,8 @@ import {
   TOOL_TREE,
   type GitDiffToolInput,
   type GitDiffToolOutput,
+  type OutlineLanguage,
+  type OutlineSymbol,
   type OutlineToolInput,
   type OutlineToolOutput,
   type ReadLinesItemOutput,
@@ -70,6 +72,18 @@ describe("tool contracts", () => {
     expect(MAX_GLOB_PATTERN_LENGTH).toBeGreaterThan(ZERO);
     expect(MAX_SEARCH_LINE_CHARS).toBeGreaterThan(ZERO);
     expect(LINE_TRUNCATION_MARKER.length).toBeGreaterThan(ZERO);
+  });
+
+  it("accepts Markdown sections as outline symbols and read selectors", () => {
+    const language: OutlineLanguage = "markdown";
+    const section: OutlineSymbol = {
+      kind: "section", name: "Usage", parent: "CLI", signature: "## Usage",
+      line: ONE, endLine: SAMPLE_LINE_NUMBER,
+    };
+    const read: ReadLinesToolInput = {
+      items: [{ path: `guide.${language}`, symbol: `${section.parent}.${section.name}` }],
+    };
+    expect(read.items[ZERO]).toEqual({ path: "guide.markdown", symbol: "CLI.Usage" });
   });
 
   it("supports symbol reads and compact commit metadata", () => {

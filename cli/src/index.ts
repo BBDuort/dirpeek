@@ -23,7 +23,6 @@ export * from "./cli/sessionHotkeys.js";
 export * from "./cli/setupCommand.js";
 export * from "./cli/setupConstants.js";
 export * from "./cli/tempCommand.js";
-export * from "./cli/tempHotkeys.js";
 export * from "./cli/types.js";
 export * from "./cli/urlCommand.js";
 export * from "./cli/wranglerOutput.js";

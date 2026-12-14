@@ -105,7 +105,7 @@ describe("MCP JSON-RPC dispatcher", () => {
     })) as JsonRpcSuccessResponse;
     const treeCall = treeResp.result as McpToolCallResult;
     expect(treeCall.isError).toBeUndefined();
-    expect(treeCall.content[0]?.text).toContain("main.ts");
+    expect(treeCall.content[0]?.text).toBe(".\n  src/\n    main.ts");
 
     const searchResp = (await dispatcher.dispatch({
       jsonrpc: JSON_RPC_VERSION,
@@ -115,7 +115,7 @@ describe("MCP JSON-RPC dispatcher", () => {
     })) as JsonRpcSuccessResponse;
     const searchCall = searchResp.result as McpToolCallResult;
     expect(searchCall.isError).toBeUndefined();
-    expect(searchCall.content[0]?.text).toContain("src/main.ts");
+    expect(searchCall.content[0]?.text).toBe("=== src/main.ts ===\nL1* export const greeting = 'hello';");
 
     const readResp = (await dispatcher.dispatch({
       jsonrpc: JSON_RPC_VERSION,
@@ -128,7 +128,7 @@ describe("MCP JSON-RPC dispatcher", () => {
     })) as JsonRpcSuccessResponse;
     const readCall = readResp.result as McpToolCallResult;
     expect(readCall.isError).toBeUndefined();
-    expect(readCall.content[0]?.text).toContain("hello");
+    expect(readCall.content[0]?.text).toBe("=== src/main.ts [L1-1/1] ===\nL1: export const greeting = 'hello';");
 
     const diffResp = (await dispatcher.dispatch({
       jsonrpc: JSON_RPC_VERSION,
@@ -138,7 +138,7 @@ describe("MCP JSON-RPC dispatcher", () => {
     })) as JsonRpcSuccessResponse;
     const diffCall = diffResp.result as McpToolCallResult;
     expect(diffCall.isError).toBeUndefined();
-    expect(diffCall.content[0]?.text).toContain("+export const greeting = 'hello';");
+    expect(diffCall.content[0]?.text).toContain("\n+export const greeting = 'hello';");
 
     const outlineResp = (await dispatcher.dispatch({
       jsonrpc: JSON_RPC_VERSION,
@@ -148,7 +148,7 @@ describe("MCP JSON-RPC dispatcher", () => {
     })) as JsonRpcSuccessResponse;
     const outlineCall = outlineResp.result as McpToolCallResult;
     expect(outlineCall.isError).toBeUndefined();
-    expect(outlineCall.content[0]?.text).toContain("src/main.ts");
+    expect(outlineCall.content[0]?.text).toMatch(/^=== src\/main\.ts \[typescript\] ===/);
 
     const secretReadResp = (await dispatcher.dispatch({
       jsonrpc: JSON_RPC_VERSION,
@@ -245,6 +245,7 @@ describe("MCP JSON-RPC dispatcher", () => {
     expect(diffDef?.inputSchema.properties["statOnly"]?.type).toBe("boolean");
 
     const outlineDef = listResult.tools.find((tool) => tool.name === "outline");
+    expect(outlineDef?.description).toMatch(/Markdown.*\.md.*\.markdown/);
     expect(outlineDef?.inputSchema.properties["subpath"]?.type).toBe("string");
     expect(outlineDef?.inputSchema.properties["glob"]?.type).toBe("string");
     expect(outlineDef?.inputSchema.properties["includeImports"]).toMatchObject({ type: "boolean", default: false });
@@ -261,12 +262,8 @@ describe("MCP JSON-RPC dispatcher", () => {
     })) as JsonRpcSuccessResponse;
     const validTreeCall = validTreeResp.result as McpToolCallResult;
     expect(validTreeCall.isError).toBeUndefined();
-    const parsedTree = JSON.parse(validTreeCall.content[0]?.text ?? "{}") as {
-      tree: string;
-      git?: { isGitRepository: boolean; recentCommits?: readonly unknown[] };
-    };
-    expect(parsedTree.tree).toContain("1 line");
-    expect(parsedTree.git?.isGitRepository).toBe(true);
+    expect(validTreeCall.content[0]?.text).toContain("1 line");
+    expect(validTreeCall.content[0]?.text).toMatch(/\n\[git\]\nbranch=\S+ head=\S+\nrecent:\n\w+ initial$/);
 
     for (const params of [
       { name: "tree", arguments: { glob: "*.{ts,}" } },
@@ -427,19 +424,10 @@ describe("MCP JSON-RPC dispatcher", () => {
     })) as JsonRpcSuccessResponse;
     const searchFilesOnlyCall = searchFilesOnlyResp.result as McpToolCallResult;
     expect(searchFilesOnlyCall.isError).toBeUndefined();
-    const parsedSearch = JSON.parse(searchFilesOnlyCall.content[0]?.text ?? "{}") as {
-      matches: readonly unknown[];
-      files?: readonly { path: string; matchCount: number; firstLineNumber: number }[];
-      hitCount: number;
-    };
-    expect(parsedSearch.matches).toEqual([]);
-    expect(parsedSearch.files).toEqual([
-      { path: "src/index.ts", matchCount: 1, firstLineNumber: 1 },
-    ]);
-    expect(parsedSearch.hitCount).toBe(1);
+    expect(searchFilesOnlyCall.content[0]?.text).toBe("src/index.ts (1 match, first L1)");
   });
 
-  it("serializes tools/call output as compact JSON within DEFAULT_RESPONSE_BYTE_BUDGET", async () => {
+  it("keeps a plain-text read and its continuation within DEFAULT_RESPONSE_BYTE_BUDGET", async () => {
     const ws = await makeWorkspace();
     const longLine = "y".repeat(250);
     const largeLines = Array.from(
@@ -463,10 +451,7 @@ describe("MCP JSON-RPC dispatcher", () => {
     const callResult = resp.result as McpToolCallResult;
     expect(callResult.isError).toBeUndefined();
     const text = callResult.content[0]?.text ?? "";
-    expect(text.includes("\n  ")).toBe(false);
-    const parsed = JSON.parse(text) as { truncated: boolean };
-    expect(text).toBe(JSON.stringify(parsed));
-    expect(parsed.truncated).toBe(true);
+    expect(text).toMatch(/^=== large\.txt \[L1-\d+\/350 nextStartLine=\d+\] ===\nL1: L001:/);
     expect(Buffer.byteLength(text, "utf8")).toBeLessThanOrEqual(DEFAULT_RESPONSE_BYTE_BUDGET);
   });
 

@@ -4,6 +4,25 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 ## [Unreleased]
 
+## [v0.6.0] - 2026-12-15
+
+### Added
+
+- Markdown ATX heading outlines for `.md` and `.markdown` files, with normalized levels 1 through 6 headings, parent relationships and section ranges; fenced code headings are excluded. `read_lines` symbol selectors can read complete sections and use qualified names to disambiguate headings.
+- Root `npm run verify` combines build, workspace typechecks, tests, local relay bundling and `npm run check:comments`. The TypeScript parser-based `scripts/check-comments.mjs` checks maintained source, tests and configuration while distinguishing comments from URLs, globs, regexes and strings and excluding dependencies and generated output.
+
+### Changed
+
+- **Breaking MCP output change:** Successful `tools/call` responses for all five tools (`tree`, `search`, `read_lines`, `git_diff`, `outline`) now place plain text with actual newlines, quotes and backslashes in `result.content[0].text` instead of JSON-stringified payloads. Parse only the outer JSON-RPC response and consume the text directly; remove the second `JSON.parse`. Typed local tool executors retain their structured results.
+- Compact MCP presentation omits byte accounting, empty collections and inactive flags while preserving continuation hints, exclusions, truncation and Git availability flags. Search groups results by file with `L<n>* ` match markers and `L<n>: ` context markers; `MCP_TOOL_DEFINITIONS` uses shorter tool and argument descriptions.
+- Split runtime MCP validation into `validators.ts` and CLI help into `helpFormat.ts`, retaining re-exports through `schemas.ts` and `format.ts`. Removed the `tempHotkeys.ts` compatibility aliases and their package exports; temporary sessions use `sessionHotkeys.ts` directly.
+- Condensed `ARCHITECTURE.md` into a module map and contract reference; updated README, security policy and agent rules for the current modules, Markdown outlines, MCP client migration and verification workflow.
+- Aligned all package manifests, lockfile workspace versions and `SERVER_VERSION` to `0.6.0`. Rebuild the local CLI and refresh MCP tool discovery. **No Cloudflare relay Worker update is required over v0.4.0/v0.5.0.**
+
+### Security
+
+- Markdown outlines and section reads retain path traversal and symlink escape rejection, ignore and secret filtering, binary rejection, and byte/symbol caps, with regression tests. MCP presentation adds budget tests for multibyte text, search context trimming, read continuation and escaped transport payloads. All five remote tools remain strictly read-only.
+
 ## [v0.5.0] - 2026-12-14
 
 ### Added

@@ -4,7 +4,13 @@ Give a local or web AI assistant **read-only MCP access** to a folder. The assis
 
 Choose `dirpeek serve` for localhost or your own HTTPS tunnel, `dirpeek temp` for a one-time Cloudflare Quick Tunnel, or `dirpeek perma` for a reusable Cloudflare relay. All three enforce the same local file restrictions.
 
-**Current release: v0.5.0.** Milestone 7A–7C is implemented, with package versions and `SERVER_VERSION` aligned at `0.5.0`. The Phase 2 `/view/` browser interface remains planned.
+**Current release: v0.6.0.** Markdown section outlines and compact plain-text MCP results are implemented, with package versions and `SERVER_VERSION` aligned at `0.6.0`. The Phase 2 `/view/` browser interface remains planned.
+
+## Upgrading to v0.6.0
+
+**Breaking change for MCP clients.** Parse the JSON-RPC response once and use `result.content[0].text` directly. Successful `tools/call` responses now contain plain text with real newlines, quotes and backslashes. Remove any second `JSON.parse` on that field. Check `result.isError` as before. The five tools and their input schemas are unchanged apart from shorter descriptions.
+
+Rebuild the CLI and refresh the connector. **No Cloudflare relay Worker update is required over v0.4.0/v0.5.0.** Local TypeScript callers can still use the typed tool executors.
 
 ## Upgrading to v0.5.0
 
@@ -146,15 +152,19 @@ Each dispatched MCP request produces a single-line **live audit entry** with tim
 
 ## Strictly Read-Only MCP Tools (5 Tools)
 
+All three transports return the same plain text. Headers identify files, and brief status tags appear only when needed. A `[truncated]` marker means the result is partial. Narrow the request or follow the read continuation hints.
+
 | Tool | What It Gives Your AI |
 | --- | --- |
-| `tree` | Filter files and ancestor directories with a POSIX `glob`. Folded directories show the count of all allowed direct children. `includeStats` counts line-feed bytes and reports size, with size alone for binary or oversized files. `includeGit` adds fenced branch, head, status, diff stats, recent commits and availability flags. |
-| `outline` | Compact `outline` text groups signatures and 1-based declaration ranges by file, omitting bodies. Use `glob` to scope TS/JS/TSX/JSX, Python, Rust, Lua/Luau, Go and C/C++ files. `includeImports: true` adds distinct dependency targets in source order. |
-| `search` | Literal or regex search across allowed non-binary files with optional POSIX `glob` pre-filtering (`*.ts`, `src/**/*.py`, `*.{ts,tsx}`), `filesOnly` compact per-file match summaries (`matchCount`, `firstLineNumber`), file-grouped merged non-overlapping context hunks (`matches`), bounded line previews (`MAX_SEARCH_LINE_CHARS`), context trimming before dropping matches under budget, and hit/byte caps. |
-| `read_lines` | Request up to eight inclusive ranges or named declarations in one batch. Each line starts with `L<n>: ` by default. Set `lineNumbers: false` on the batch for raw text. Clipped previews carry `lineTruncated` and `oversizedLines`. Follow `nextStartLine` with a range request. |
-| `git_diff` | Inspect working changes, the index (`staged: true`), a revision against the working tree (`baseRef`), or one `commit`. Choose one comparison and optionally add literal `paths` and `statOnly`. Only the default working comparison includes fenced `untrackedFiles`. |
+| `tree` | Filter files and ancestors with a POSIX `glob`. Folded directories count all allowed direct children. `includeStats` adds bytes and text line counts, with size alone for binary or oversized files. `includeGit` appends a fenced `[git]` block with branch, head, status, diff stats, recent commits and any `incomplete` or unavailable flags. |
+| `outline` | Each `=== path [language] ===` section lists signatures and 1-based ranges for TS/JS/TSX/JSX, Python, Rust, Lua/Luau, Go and C/C++. Markdown (`.md`, `.markdown`) shows ATX headings outside code fences, without prose. `includeImports: true` adds distinct dependency targets for code only. `skipped=N` counts skipped files. |
+| `search` | Search allowed text by literal or regex, optionally filtered by POSIX `glob`. Under each `=== path ===`, `L12* ` marks a hit and `L13: ` marks context. `---` separates gaps. Previews are bounded and context is trimmed before hits. `filesOnly: true` gives lines like `src/app.ts (2 matches, first L12)`. |
+| `read_lines` | Request up to eight inclusive ranges, named declarations or Markdown sections. Headers like `=== src/app.ts#run [L3-8/20] ===` give the range and file length. `lineNumbers: false` removes the default `L<n>: ` labels. `lineTruncated` and `oversized=L3` flag previews. Resume at `nextStartLine` without `symbol` and resubmit any `remainingItems`. |
+| `git_diff` | Inspect working changes, the index (`staged: true`), a revision against the working tree (`baseRef`), or one `commit`. Optionally add literal `paths` and `statOnly`. A header gives active options, commit details and any `excluded=N` count. Only the default working comparison can include an `untracked:` section. |
 
-### Milestone 7 examples
+For Markdown, call `outline` with `{"subpath":"guide.md"}`. A line like `L10-42 ## Usage` identifies the section and its descendants. Pass `{"items":[{"path":"guide.md","symbol":"Usage"}]}` to `read_lines`. If more than one section has that name, use the immediate parent, for example `"Install.Usage"`.
+
+### Example calls
 
 These are tool arguments. Use the tool name in the first column.
 
@@ -162,6 +172,7 @@ These are tool arguments. Use the tool name in the first column.
 | --- | --- | --- |
 | `tree` | `{"glob":"src/**/*.ts","depth":1,"includeStats":true}` | Matching branches with counts such as `src/ (12 items)` at the depth limit. Counts include allowed children outside the glob. |
 | `outline` | `{"subpath":"src/session.ts","includeImports":true}` | A file header, optional `imports: ./connect` and signatures such as `L3-5 method Session.open()`. |
+| `search` | `{"pattern":"connect","glob":"src/**/*.ts","contextLines":1}` | File-grouped matches with one surrounding line on each side when available. |
 | `read_lines` | `{"items":[{"path":"src/session.ts","symbol":"Session.open"}]}` | The declaration and body in one call, subject to size limits. Names are case-sensitive. Omit line bounds on a symbol item. |
 | `read_lines` | `{"lineNumbers":false,"items":[{"path":"src/session.ts","startLine":3,"endLine":5}]}` | Lines 3 through 5 without labels. |
 | `git_diff` | `{"commit":"HEAD","statOnly":true}` | Changes from the first parent, or the empty tree for a root commit, plus short hash, subject and committer date. |
@@ -234,13 +245,12 @@ Config is stored in your platform's user config directory (`0600` permissions on
 
 ```bash
 npm install
-npm run build
-npm run typecheck
-npm test
-npm run relay:dry-run
+npm run verify
 ```
 
-Run these commands from the repository root. You can run the compiled CLI directly via `node cli/dist/bin.js` or `npm run dirpeek -- <args>`, and run the relay locally against `workerd` with `npm run relay:dev`. TypeScript source, tests, and configuration must contain no comments or docstrings.
+From the repository root, `npm run verify` builds shared and CLI, typechecks all workspaces, runs Vitest, bundles the Worker locally with Wrangler and checks TypeScript for comments and docstrings. Run the last check alone with `npm run check:comments`.
+
+Run the compiled CLI via `node cli/dist/bin.js` or `npm run dirpeek -- <args>`, and run the relay locally against `workerd` with `npm run relay:dev`.
 
 ## Design Pillars
 

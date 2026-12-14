@@ -21,6 +21,7 @@ import { compileGlobMatcher, type GlobMatcher } from "../glob.js";
 import { extractCppSymbols } from "./extractCpp.js";
 import { extractGoSymbols } from "./extractGo.js";
 import { extractLuauSymbols } from "./extractLuau.js";
+import { extractMarkdownSymbols } from "./extractMarkdown.js";
 import { extractPythonSymbols } from "./extractPython.js";
 import { extractRustSymbols } from "./extractRust.js";
 import { extractTsJsSymbols } from "./extractTsJs.js";
@@ -33,10 +34,24 @@ export function extractOutlineSymbols(
   content: string,
   language: OutlineLanguage,
 ): readonly OutlineSymbol[] {
-  return extractSymbols(stripSourceForOutline(content, language), language);
+  return extractFileOutline(content, language).symbols;
 }
 
-function extractSymbols(stripped: StrippedSource, language: OutlineLanguage): readonly OutlineSymbol[] {
+function extractFileOutline(content: string, language: OutlineLanguage, includeImports = false) {
+  if (language === "markdown") {
+    return { symbols: extractMarkdownSymbols(content), imports: undefined };
+  }
+  const source = stripSourceForOutline(content, language);
+  return {
+    symbols: extractCodeSymbols(source, language),
+    imports: includeImports ? extractOutlineImports(source, language) : undefined,
+  };
+}
+
+function extractCodeSymbols(
+  stripped: StrippedSource,
+  language: Exclude<OutlineLanguage, "markdown">,
+): readonly OutlineSymbol[] {
   switch (language) {
     case "typescript":
     case "javascript":
@@ -118,9 +133,7 @@ export async function executeOutlineTool(
     }
 
     const content = await fs.readFile(canonicalPath, UTF8_ENCODING);
-    const source = stripSourceForOutline(content, language);
-    const symbols = extractSymbols(source, language);
-    const imports = input.includeImports ? extractOutlineImports(source, language) : undefined;
+    const { symbols, imports } = extractFileOutline(content, language, input.includeImports);
     stopWalking = !builder.append(relativePath, language, symbols, imports);
   }
 

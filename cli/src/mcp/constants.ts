@@ -1,0 +1,4 @@
+import { DEFAULT_RESPONSE_BYTE_BUDGET, MAX_RELAY_PAYLOAD_BYTES } from "@dirpeek/shared";
+
+export const MAX_ENCODED_TEXT_BYTES = MAX_RELAY_PAYLOAD_BYTES - DEFAULT_RESPONSE_BYTE_BUDGET;
+export const TRUNCATED = "[truncated]";

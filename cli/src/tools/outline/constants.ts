@@ -5,6 +5,9 @@ export const THREE = 3;
 export const NOT_FOUND_INDEX = -1;
 export const MAX_OUTLINE_SIGNATURE_CHARS = 160;
 export const MAX_OUTLINE_IMPORT_CHARS = 256;
+export const MAX_MARKDOWN_INDENT = 3;
+export const MAX_MARKDOWN_HEADING_LEVEL = 6;
+export const MIN_MARKDOWN_FENCE_LENGTH = 3;
 export const OUTLINE_HEADER_MARKER = "===";
 export const OUTLINE_TRUNCATION_MARKER = " [truncated]";
 export const OUTLINE_IMPORTS_PREFIX = "imports: ";
@@ -88,6 +91,8 @@ export const OUTLINE_EXTENSION_TO_LANGUAGE: ReadonlyMap<string, OutlineLanguage>
     [".cxx", "cpp"],
     [".hpp", "cpp"],
     [".hh", "cpp"],
+    [".md", "markdown"],
+    [".markdown", "markdown"],
   ]);
 
 export const TS_JS_CONTROL_KEYWORDS: ReadonlySet<string> = new Set([
