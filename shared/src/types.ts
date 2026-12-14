@@ -94,6 +94,7 @@ export interface McpToolCallParams {
 
 export interface TreeToolInput {
   subpath?: string;
+  glob?: string;
   depth?: number;
   maxEntries?: number;
   includeStats?: boolean;
@@ -182,16 +183,19 @@ export interface SearchToolOutput {
 
 export interface ReadLinesItemInput {
   path: string;
+  symbol?: string;
   startLine?: number;
   endLine?: number;
 }
 
 export interface ReadLinesToolInput {
   items: readonly ReadLinesItemInput[];
+  lineNumbers?: boolean;
 }
 
 export interface ReadLinesItemOutput {
   path: string;
+  symbol?: string;
   startLine: number;
   endLine: number;
   totalLines: number;
@@ -212,15 +216,22 @@ export interface ReadLinesToolOutput {
 export interface GitDiffToolInput {
   staged?: boolean;
   baseRef?: string;
+  commit?: string;
   statOnly?: boolean;
   paths?: readonly string[];
   maxBytes?: number;
+}
+
+export interface GitCommitInfo extends TreeGitCommitSummary {
+  date: string;
 }
 
 export interface GitDiffToolOutput {
   isGitRepository: boolean;
   staged: boolean;
   baseRef?: string;
+  commit?: string;
+  commitInfo?: GitCommitInfo;
   statOnly?: boolean;
   diff: string;
   truncated: boolean;
@@ -256,6 +267,7 @@ export interface OutlineToolInput {
   subpath?: string;
   glob?: string;
   maxFiles?: number;
+  includeImports?: boolean;
 }
 
 export interface OutlineSymbol {
@@ -267,15 +279,8 @@ export interface OutlineSymbol {
   parent?: string;
 }
 
-export interface OutlineFileResult {
-  path: string;
-  language: OutlineLanguage;
-  symbols: readonly OutlineSymbol[];
-  truncated: boolean;
-}
-
 export interface OutlineToolOutput {
-  files: readonly OutlineFileResult[];
+  outline: string;
   fileCount: number;
   skippedFiles: number;
   truncated: boolean;

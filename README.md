@@ -1,16 +1,20 @@
 # dirpeek
 
-Share any local folder with web AI assistants like **Gemini** and **ChatGPT** over native MCP — **strictly read-only**, zero cloud file storage, and zero Repomix copy-paste bloat.
+Give a local or web AI assistant **read-only MCP access** to a folder. The assistant can inspect a tree, find symbols, search text, read selected lines and review Git changes without uploading a repository snapshot.
 
-Your AI can inspect directory trees (with optional Git status and file stats), extract multi-language symbol outlines without function bodies, search with glob filters or per-file summaries, read batched multi-slice line ranges, and inspect working-tree, staged, or historical `git diff`s — while `.env` files, private keys, `.git/`, `node_modules/`, binary files, and `.gitignore` rules stay hard-blocked locally.
+Choose `dirpeek serve` for localhost or your own HTTPS tunnel, `dirpeek temp` for a one-time Cloudflare Quick Tunnel, or `dirpeek perma` for a reusable Cloudflare relay. All three enforce the same local file restrictions.
 
-**Status (Milestones 1–6 Complete):** The local strictly read-only 5-tool MCP engine (`tree`, `search`, `read_lines`, `git_diff`, `outline`), hardwired security fence, dual-mode transports (`dirpeek temp` and `dirpeek perma` with live `c`/`r`/`Ctrl+C` hotkeys), and future-proof lifecycle commands (`dirpeek perma update`, `dirpeek perma rotate`, `dirpeek perma reset`, `dirpeek setup --update`) are complete. Phase 2 browser-agent `/view/` HTML endpoints remain planned.
+**Current release: v0.5.0.** Milestone 7A–7C is implemented, with package versions and `SERVER_VERSION` aligned at `0.5.0`. The Phase 2 `/view/` browser interface remains planned.
+
+## Upgrading to v0.5.0
+
+Rebuild the CLI and refresh your MCP connector to discover the new schemas. Clients parsing tool output must migrate from `files[].symbols` to the `outline` string. `read_lines` now prefixes content lines with `L<n>: ` by default; set `lineNumbers: false` for raw text. **No Cloudflare relay Worker update is required over v0.4.0.**
 
 ## Upgrading to v0.4.0
 
 Update and rebuild the local CLI, then refresh your MCP connector or open a fresh chat to discover the five-tool schemas. The `search` response replaces `hits` with file-grouped `matches` containing merged context hunks; clients consuming the old response must migrate.
 
-This release also changes `relay/`: MCP POST requests require `Content-Type: application/json` (otherwise `415`), and CLI WebSockets use `X-Dirpeek-Session-Id` and `X-Dirpeek-Reconnect` headers to prevent displaced sessions from reclaiming the relay. After updating the CLI, existing managed `perma` users can run `dirpeek perma update` to redeploy in-place without changing their sticky URL or `DIRPEEK_SECRET`. Legacy clients without session headers remain accepted, but need the updated CLI for reconnect ownership protection.
+The v0.4.0 release also changed `relay/`: MCP POST requests require `Content-Type: application/json` (otherwise `415`), and CLI WebSockets use `X-Dirpeek-Session-Id` and `X-Dirpeek-Reconnect` headers to prevent displaced sessions from reclaiming the relay. When upgrading a managed relay older than v0.4.0, run `dirpeek perma update` after updating the CLI to redeploy in-place without changing the sticky URL or `DIRPEEK_SECRET`. Legacy clients without session headers remain accepted, but need the updated CLI for reconnect ownership protection.
 
 ## 30-Second Quickstart
 
@@ -85,21 +89,58 @@ dirpeek perma
   dirpeek perma reset         # Asks for confirmation, deletes remote Worker & local config.json
   dirpeek perma reset --yes   # Non-interactive reset
   ```
-  `dirpeek perma reset` leaves your local `cloudflared` binary intact so `dirpeek temp` keeps working.
+  `dirpeek perma reset` preserves both the local `cloudflared` binary and the independent `serve.json` token.
 
 > **Updating `dirpeek` later:** Most updates only improve local CLI tools (like adding `outline` or smarter `search` / `tree` / `git_diff`) and require **zero cloud re-setup** — just update the CLI and open a fresh chat (or refresh your MCP connector) so your AI picks up the updated tool schemas. Only run `dirpeek perma update` when a release includes Cloudflare relay Worker changes.
 
 ---
 
+### Mode 3 — Local HTTP or your own HTTPS tunnel (`dirpeek serve`)
+
+Run without a Cloudflare account, Worker, Wrangler or `cloudflared`. A client on this computer can use the copied URL directly.
+
+```bash
+dirpeek serve
+dirpeek serve ./my-project --port 8787
+dirpeek serve ./my-project --port=8787 --sticky
+dirpeek serve ./my-project --port 8787 --sticky --rotate
+```
+
+Run one command at a time. The server always listens on `127.0.0.1`. The default `--port 0` asks the OS for a free port. The banner shows the actual address, token mode and masked MCP URL. Press **c** to copy again, **r** to print once or **Ctrl+C** to stop. If clipboard access fails, use **r** or start with `--reveal` in a private terminal.
+
+A fresh 256-bit token expires on shutdown. `--sticky` reuses the token in `<configDir>/serve.json` across folders and restarts. Keep the port or public base stable to keep the entire URL stable. `--sticky --rotate` replaces the token **before binding**, even if that port later proves busy. Update your clients with the new URL. `dirpeek url` and `perma reset` manage only the permanent relay.
+
+#### Connecting through a tunnel or reverse proxy
+
+Web clients need an externally reachable HTTPS endpoint. Choose a fixed local port and run one of these independently. Substitute your hostname and use a TLS endpoint you trust.
+
+| Option | Example for port 8787 |
+| --- | --- |
+| [Tailscale Funnel](https://tailscale.com/docs/reference/tailscale-cli/funnel) | `tailscale funnel 8787` |
+| [ngrok](https://ngrok.com/docs/gateway/agent/cli) | `ngrok http 8787` |
+| [Caddy](https://caddyserver.com/docs/quick-starts/reverse-proxy) | `caddy reverse-proxy --from mcp.example.com --to 127.0.0.1:8787` |
+| [SSH reverse forwarding](https://man.openbsd.org/ssh.1) | `ssh -N -R 127.0.0.1:8787:127.0.0.1:8787 user@proxy.example.com` with an HTTPS proxy such as Caddy or Nginx on that host forwarding to its loopback port |
+
+Once you know the external base URL, start the server with that address.
+
+```bash
+dirpeek serve ./my-project --port 8787 --public-url https://my-box.ts.net
+dirpeek serve ./my-project --port=8787 --public-url=https://mcp.example.com --sticky
+```
+
+`--public-url` changes the advertised address only. You manage the proxy, TLS, logging and teardown. The copied URL becomes `<base>/mcp/<token>`. For a base like `https://example.com/project/`, strip `/project` at the proxy so the local server receives `/mcp/<token>`. Omit credentials, query strings, fragments and `/mcp` segments. HTTP bases are allowed only for `127.0.0.1`, `localhost` or `[::1]`. Keep credentials out of proxy logs and stop the tunnel separately when finished.
+
+---
+
 ## Connecting Your Web AI Client
 
-Paste the copied MCP URL (either your temporary `trycloudflare.com/mcp/<token>` link or your permanent `workers.dev/mcp/<secret>` link):
+Paste the copied HTTPS MCP URL from `temp`, `perma` or your own tunnel. A loopback URL works only for clients that can reach the same machine.
 
 - **Gemini:** Open **Connected Apps** -> **MCP** -> paste your URL -> click **Next**.
 - **ChatGPT:** Open **Custom MCP** -> paste your URL -> set **Authentication** to **No authentication** (authentication is embedded in the private 256-bit path token).
 - **Header-capable MCP clients:** You may also target `/mcp` with `Authorization: Bearer <secret-or-token>`.
 
-Every remote request prints a single-line **live audit entry** in your terminal (timestamp, status, tool name, path/line/glob summary, bytes, duration) without printing file contents, symbol bodies, search query patterns, or raw secrets.
+Each dispatched MCP request produces a single-line **live audit entry** with time, status, method or tool, argument summary, bytes and duration. The feed omits file contents, search patterns and active tokens.
 
 ---
 
@@ -107,11 +148,23 @@ Every remote request prints a single-line **live audit entry** in your terminal 
 
 | Tool | What It Gives Your AI |
 | --- | --- |
-| `tree` | Deterministic security-filtered directory tree with optional `includeStats` (byte size and line counts) and `includeGit` (fenced branch, head, status entries, diff stat, recent commits, and explicit `incomplete` / unavailable flags if a Git subcommand fails). |
-| `outline` | Multi-language structural symbol map (`function`, `method`, `class`, `interface`, `type`, `struct`, `enum`, `trait`, `impl`, `namespace`) with 1-based line numbers, parent attribution, optional POSIX `glob` scoping, and **zero** function/method bodies across TS/JS/TSX/JSX, Python, Rust, Luau/Lua, Go, and C/C++. |
+| `tree` | Filter files and ancestor directories with a POSIX `glob`. Folded directories show the count of all allowed direct children. `includeStats` counts line-feed bytes and reports size, with size alone for binary or oversized files. `includeGit` adds fenced branch, head, status, diff stats, recent commits and availability flags. |
+| `outline` | Compact `outline` text groups signatures and 1-based declaration ranges by file, omitting bodies. Use `glob` to scope TS/JS/TSX/JSX, Python, Rust, Lua/Luau, Go and C/C++ files. `includeImports: true` adds distinct dependency targets in source order. |
 | `search` | Literal or regex search across allowed non-binary files with optional POSIX `glob` pre-filtering (`*.ts`, `src/**/*.py`, `*.{ts,tsx}`), `filesOnly` compact per-file match summaries (`matchCount`, `firstLineNumber`), file-grouped merged non-overlapping context hunks (`matches`), bounded line previews (`MAX_SEARCH_LINE_CHARS`), context trimming before dropping matches under budget, and hit/byte caps. |
-| `read_lines` | Batched 1-based inclusive line reader (up to 8 slices per call, caching repeated slices of the same file within a batch) with line-preserving continuation metadata (`nextStartLine`) and UTF-8-safe clipped previews (`lineTruncated`, `oversizedLines`) for oversized lines. |
-| `git_diff` | Read-only unified diff or `statOnly` summary for working-tree, staged, or historical `baseRef` comparisons (supporting literal pathspecs and explicit deleted/renamed source paths), plus fenced working-tree `untrackedFiles` — strictly scrubbed of secrets, ignored paths, and binaries. |
+| `read_lines` | Request up to eight inclusive ranges or named declarations in one batch. Each line starts with `L<n>: ` by default. Set `lineNumbers: false` on the batch for raw text. Clipped previews carry `lineTruncated` and `oversizedLines`. Follow `nextStartLine` with a range request. |
+| `git_diff` | Inspect working changes, the index (`staged: true`), a revision against the working tree (`baseRef`), or one `commit`. Choose one comparison and optionally add literal `paths` and `statOnly`. Only the default working comparison includes fenced `untrackedFiles`. |
+
+### Milestone 7 examples
+
+These are tool arguments. Use the tool name in the first column.
+
+| Tool | Arguments | Result |
+| --- | --- | --- |
+| `tree` | `{"glob":"src/**/*.ts","depth":1,"includeStats":true}` | Matching branches with counts such as `src/ (12 items)` at the depth limit. Counts include allowed children outside the glob. |
+| `outline` | `{"subpath":"src/session.ts","includeImports":true}` | A file header, optional `imports: ./connect` and signatures such as `L3-5 method Session.open()`. |
+| `read_lines` | `{"items":[{"path":"src/session.ts","symbol":"Session.open"}]}` | The declaration and body in one call, subject to size limits. Names are case-sensitive. Omit line bounds on a symbol item. |
+| `read_lines` | `{"lineNumbers":false,"items":[{"path":"src/session.ts","startLine":3,"endLine":5}]}` | Lines 3 through 5 without labels. |
+| `git_diff` | `{"commit":"HEAD","statOnly":true}` | Changes from the first parent, or the empty tree for a root commit, plus short hash, subject and committer date. |
 
 ---
 
@@ -121,6 +174,7 @@ Every remote request prints a single-line **live audit entry** in your terminal 
 | --- | --- |
 | `dirpeek` | Print the command menu and exit cleanly (`0`) |
 | `dirpeek temp [directory] [--reveal]` | Start a temporary read-only session with a one-time `trycloudflare.com` link and live `c`/`r`/`Ctrl+C` keys |
+| `dirpeek serve [directory] [--port <n>] [--public-url <url>] [--sticky] [--rotate] [--reveal]` | Serve on loopback. Both value flags also accept `=`. See `dirpeek serve --help`. |
 | `dirpeek perma [directory]` | Latch a folder to your permanent Cloudflare relay with live `c`/`r`/`Ctrl+C` keys (guided first-run setup if not configured) |
 | `dirpeek perma update` | Redeploy your Cloudflare relay Worker in-place without changing `DIRPEEK_SECRET` or your sticky URL |
 | `dirpeek perma rotate [--yes \| -y]` | Rotate `DIRPEEK_SECRET` in-place on Cloudflare and `config.json`, revoking old URLs and copying the new sticky URL |
@@ -168,7 +222,7 @@ Config is stored in your platform's user config directory (`0600` permissions on
 
 ### Environment Variables
 
-- `DIRPEEK_CONFIG` — custom path to `config.json` (keep outside latched folders)
+- `DIRPEEK_CONFIG` — custom path to the permanent relay configuration. Its directory also holds `serve.json`. Keep both files outside shared folders.
 - `DIRPEEK_RELAY_URL` — override configured Cloudflare relay URL
 - `DIRPEEK_SECRET` — override configured Cloudflare relay secret
 - `DIRPEEK_RELAY_DIR` — override package-relative `relay/` path used by Cloudflare setup, `perma update`, `perma rotate`, and `perma reset`
@@ -191,9 +245,9 @@ Run these commands from the repository root. You can run the compiled CLI direct
 ## Design Pillars
 
 - **Strictly Read-Only by Design:** Exactly 5 bounded MCP tools (`tree`, `search`, `read_lines`, `git_diff`, `outline`); zero remote write, patch, delete, or shell-execution tools.
-- **Dual-Mode Consumer Transports:** Zero-account instant `dirpeek temp` (loopback HTTP + managed `cloudflared` Quick Tunnel) and permanent hot-swappable `dirpeek perma` (Cloudflare Workers Free Tier + SQLite Hibernating Durable Object) with live `c`/`r`/`Ctrl+C` keyboard controls and zero-friction lifecycle maintenance (`perma update`, `perma rotate`, `perma reset`, `setup --update`).
+- **Three transports** share the local MCP dispatcher and interactive controls. Only `temp` and `perma` require Cloudflare infrastructure.
 - **Hardwired Local Security Fence:** Canonical `realpath` containment, live-reloaded `.gitignore` filtering, non-overridable secret denylist, binary rejection, and `git_diff` scrubbing enforced locally.
-- **Zero Cloud File Storage:** Both transports forward requests and bounded responses purely in memory; file contents are never stored in cloud storage or application logs.
+- **In-memory forwarding** keeps payloads out of dirpeek cloud storage. Tunnel operators, proxies and clients have their own data handling policies.
 - **Planned Phase 2 Browser-Agent View:** Ephemeral-token, zero-JS HTML/plain-text views under `/view/`.
 
 See the [architecture and roadmap](ARCHITECTURE.md), [security policy](SECURITY.md), and [changelog](CHANGELOG.md). Licensed under [GNU GPL-3.0-only](LICENSE).

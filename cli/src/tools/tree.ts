@@ -11,6 +11,7 @@ import {
   type TreeToolOutput,
 } from "@dirpeek/shared";
 import {
+  CONTROL_CHAR_LF,
   MIN_QUOTED_TOKEN_LENGTH,
   MIN_TREE_DEPTH,
   MIN_TREE_ENTRIES,
@@ -31,7 +32,8 @@ import {
 } from "../security/workspaceFence.js";
 import { clampInteger } from "./bounds.js";
 import { type GitCommandRunner } from "./gitFence.js";
-import { splitTextLines } from "./lineSplitter.js";
+import { compileGlobMatcher } from "./glob.js";
+import { walkTree } from "./treeWalk.js";
 import { collectTreeGitInfo } from "./treeGit.js";
 
 export interface TreeToolExecutionOptions {
@@ -42,6 +44,18 @@ const JSON_ESCAPED_NEWLINE_BYTES = Buffer.byteLength(
   JSON.stringify(NEWLINE_CHAR),
   UTF8_ENCODING,
 ) - MIN_QUOTED_TOKEN_LENGTH;
+
+function countLines(buffer: Buffer): number {
+  let count = ZERO;
+  for (let index = ZERO; index < buffer.length; index += ONE) {
+    if (buffer[index] === CONTROL_CHAR_LF) {
+      count += ONE;
+    }
+  }
+  return buffer.length === ZERO || buffer[buffer.length - ONE] === CONTROL_CHAR_LF
+    ? count
+    : count + ONE;
+}
 
 async function formatFileStatAnnotation(
   entry: AllowedDirectoryEntry,
@@ -64,7 +78,7 @@ async function formatFileStatAnnotation(
     if (isBinaryBuffer(buffer)) {
       return ` (${sizeLabel})`;
     }
-    const lineCount = splitTextLines(buffer.toString(UTF8_ENCODING)).length;
+    const lineCount = countLines(buffer);
     const lineLabel = lineCount === ONE ? "line" : "lines";
     return ` (${lineCount} ${lineLabel}, ${sizeLabel})`;
   } catch {
@@ -81,6 +95,7 @@ export async function executeTreeTool(
   input: TreeToolInput = {},
   options: TreeToolExecutionOptions = {},
 ): Promise<TreeToolOutput> {
+  const matcher = input.glob === undefined ? undefined : compileGlobMatcher(input.glob);
   const resolved = await fence.resolveAllowedPath(input.subpath);
   if (!resolved.isDirectory) {
     throw new SecurityFenceError(
@@ -118,7 +133,7 @@ export async function executeTreeTool(
             root: rootLabel,
             tree: "",
             entryCount: MAX_TREE_ENTRIES,
-            truncated: true,
+            truncated: false,
             byteLength: DEFAULT_RESPONSE_BYTE_BUDGET,
             git,
           }),
@@ -128,54 +143,30 @@ export async function executeTreeTool(
 
   let entryCount = ZERO;
   let treeTruncated = false;
-  const visitedDirs = new Set<string>([resolved.canonicalPath]);
-
-  async function walk(
-    canonicalDirPath: string,
-    relativeDirPath: string,
-    depth: number,
-  ): Promise<void> {
-    if (depth > maxDepth || treeTruncated) {
-      return;
+  for await (const { entry, depth, childCount } of walkTree(fence, resolved, maxDepth, matcher)) {
+    if (entryCount >= maxEntries) {
+      treeTruncated = true;
+      break;
     }
 
-    const entries = await fence.listAllowedDirectoryEntries(canonicalDirPath, relativeDirPath);
-    for (const entry of entries) {
-      if (entryCount >= maxEntries) {
-        treeTruncated = true;
-        return;
-      }
-
-      const indent = TREE_INDENT_UNIT.repeat(depth);
-      const suffix = entry.isDirectory ? POSIX_SEPARATOR : "";
-      const statAnnotation =
-        includeStats && entry.isFile ? await formatFileStatAnnotation(entry) : "";
-      const line = `${indent}${entry.name}${suffix}${statAnnotation}`;
-      const lineBytes =
-        git !== undefined
-          ? JSON_ESCAPED_NEWLINE_BYTES + measureJsonStringContentBytes(line)
-          : Buffer.byteLength(`${NEWLINE_CHAR}${line}`, UTF8_ENCODING);
-      if (currentBytes + lineBytes > DEFAULT_RESPONSE_BYTE_BUDGET) {
-        treeTruncated = true;
-        return;
-      }
-
-      lines.push(line);
-      currentBytes += lineBytes;
-      entryCount += ONE;
-
-      if (entry.isDirectory && depth < maxDepth && !visitedDirs.has(entry.canonicalPath)) {
-        visitedDirs.add(entry.canonicalPath);
-        await walk(entry.canonicalPath, entry.relativePath, depth + ONE);
-        if (treeTruncated) {
-          return;
-        }
-      }
+    const indent = TREE_INDENT_UNIT.repeat(depth);
+    const suffix = entry.isDirectory ? POSIX_SEPARATOR : "";
+    const items = childCount === ONE ? "item" : "items";
+    const folded = childCount > ZERO ? ` (${childCount} ${items})` : "";
+    const stats = includeStats && entry.isFile ? await formatFileStatAnnotation(entry) : "";
+    const line = `${indent}${entry.name}${suffix}${folded}${stats}`;
+    const lineBytes =
+      git !== undefined
+        ? JSON_ESCAPED_NEWLINE_BYTES + measureJsonStringContentBytes(line)
+        : Buffer.byteLength(`${NEWLINE_CHAR}${line}`, UTF8_ENCODING);
+    if (currentBytes + lineBytes > DEFAULT_RESPONSE_BYTE_BUDGET) {
+      treeTruncated = true;
+      break;
     }
-  }
 
-  if (maxDepth >= ONE) {
-    await walk(resolved.canonicalPath, resolved.relativePath, ONE);
+    lines.push(line);
+    currentBytes += lineBytes;
+    entryCount += ONE;
   }
 
   const tree = lines.join(NEWLINE_CHAR);

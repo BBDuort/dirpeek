@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { InvalidParamsError, SecurityFenceError } from "../src/errors.js";
 import { createWorkspaceFence } from "../src/security/workspaceFence.js";
 import { compileGlobMatcher, validateGlobPattern } from "../src/tools/glob.js";
-import { executeOutlineTool } from "../src/tools/outline/index.js";
+import { executeOutlineTool, extractOutlineSymbols } from "../src/tools/outline/index.js";
 import {
   createTempWorkspace,
   writeWorkspaceFile,
@@ -121,35 +121,32 @@ describe("outline read-only tool", () => {
   it("extracts TypeScript, TSX, and JavaScript declarations with 1-based lines, parent methods, ignored comments, and zero bodies", async () => {
     const ws = await makeWorkspace();
     const tsBodySecret = "UNIQUE_TS_BODY_SHOULD_NEVER_APPEAR";
-    await writeWorkspaceFile(
-      ws.root,
-      "src/component.tsx",
-      [
-        "// export function commentedOut() { return 1; }",
-        "/* class BlockCommented { run() {} } */",
-        'const template = `function insideString() { return 2; }`;',
-        "export interface ButtonProps {",
-        "  label: string;",
-        "}",
-        "export type ButtonVariant = 'primary' | 'secondary';",
-        "export enum ButtonSize {",
-        "  Small = 'sm',",
-        "}",
-        "export const Button = ({ label }: ButtonProps): string => {",
-        `  const hidden = "${tsBodySecret}";`,
-        "  return label + hidden;",
-        "};",
-        "export async function loadUser(id: string): Promise<string> {",
-        `  return id + "${tsBodySecret}";`,
-        "}",
-        "export class UserService {",
-        "  constructor(private readonly baseUrl: string) {}",
-        "  async fetchOne(id: string): Promise<string> {",
-        `    return this.baseUrl + id + "${tsBodySecret}";`,
-        "  }",
-        "}",
-      ].join("\n"),
-    );
+    const content = [
+      "// export function commentedOut() { return 1; }",
+      "/* class BlockCommented { run() {} } */",
+      'const template = `function insideString() { return 2; }`;',
+      "export interface ButtonProps {",
+      "  label: string;",
+      "}",
+      "export type ButtonVariant = 'primary' | 'secondary';",
+      "export enum ButtonSize {",
+      "  Small = 'sm',",
+      "}",
+      "export const Button = ({ label }: ButtonProps): string => {",
+      `  const hidden = "${tsBodySecret}";`,
+      "  return label + hidden;",
+      "};",
+      "export async function loadUser(id: string): Promise<string> {",
+      `  return id + "${tsBodySecret}";`,
+      "}",
+      "export class UserService {",
+      "  constructor(private readonly baseUrl: string) {}",
+      "  async fetchOne(id: string): Promise<string> {",
+      `    return this.baseUrl + id + "${tsBodySecret}";`,
+      "  }",
+      "}",
+    ].join("\n");
+    await writeWorkspaceFile(ws.root, "src/component.tsx", content);
 
     const fence = await createWorkspaceFence(ws.root);
     const result = await executeOutlineTool(fence, { subpath: "src/component.tsx" });
@@ -158,9 +155,8 @@ describe("outline read-only tool", () => {
     expect(result.skippedFiles).toBe(ZERO);
     expect(result.truncated).toBe(false);
 
-    const file = result.files[ZERO];
-    expect(file?.language).toBe("typescript");
-    const symbols = file?.symbols ?? [];
+    expect(result.outline).toContain("[typescript] ===");
+    const symbols = extractOutlineSymbols(content, "typescript");
 
     expect(findSymbol(symbols, "commentedOut")).toBeUndefined();
     expect(findSymbol(symbols, "BlockCommented")).toBeUndefined();
@@ -187,37 +183,33 @@ describe("outline read-only tool", () => {
   it("extracts Python classes, indented methods with parent attribution, and top-level defs while ignoring comments and docstrings", async () => {
     const ws = await makeWorkspace();
     const pyBodySecret = "UNIQUE_PY_BODY_SHOULD_NEVER_APPEAR";
-    await writeWorkspaceFile(
-      ws.root,
-      "app.py",
-      [
-        "# def commented_fn(): pass",
-        '"""',
-        "class FakeDocstringClass:",
-        "    def fake_method(self): pass",
-        '"""',
-        "async def fetch_items(limit: int = 10) -> list[str]:",
-        `    secret = "${pyBodySecret}"`,
-        "    return [secret]",
-        "",
-        "class Repository:",
-        "    def __init__(self, path: str) -> None:",
-        `        self.secret = "${pyBodySecret}"`,
-        "",
-        "    async def find(self, key: str) -> str:",
-        `        return "${pyBodySecret}"`,
-        "",
-        "def single_line(x: int) -> int: return x + 1",
-      ].join("\n"),
-    );
+    const content = [
+      "# def commented_fn(): pass",
+      '"""',
+      "class FakeDocstringClass:",
+      "    def fake_method(self): pass",
+      '"""',
+      "async def fetch_items(limit: int = 10) -> list[str]:",
+      `    secret = "${pyBodySecret}"`,
+      "    return [secret]",
+      "",
+      "class Repository:",
+      "    def __init__(self, path: str) -> None:",
+      `        self.secret = "${pyBodySecret}"`,
+      "",
+      "    async def find(self, key: str) -> str:",
+      `        return "${pyBodySecret}"`,
+      "",
+      "def single_line(x: int) -> int: return x + 1",
+    ].join("\n");
+    await writeWorkspaceFile(ws.root, "app.py", content);
 
     const fence = await createWorkspaceFence(ws.root);
     const result = await executeOutlineTool(fence, { subpath: "app.py" });
 
     expect(result.fileCount).toBe(ONE);
-    const file = result.files[ZERO];
-    expect(file?.language).toBe("python");
-    const symbols = file?.symbols ?? [];
+    expect(result.outline).toContain("[python] ===");
+    const symbols = extractOutlineSymbols(content, "python");
 
     expect(findSymbol(symbols, "commented_fn")).toBeUndefined();
     expect(findSymbol(symbols, "FakeDocstringClass")).toBeUndefined();
@@ -244,45 +236,41 @@ describe("outline read-only tool", () => {
   it("extracts Rust structs, enums, traits, types, impls, methods with parent attribution, and handles lifetimes and nested comments", async () => {
     const ws = await makeWorkspace();
     const rsBodySecret = "UNIQUE_RUST_BODY_SHOULD_NEVER_APPEAR";
-    await writeWorkspaceFile(
-      ws.root,
-      "src/lib.rs",
-      [
-        "/* outer /* nested fn ignored_nested() {} */ still comment */",
-        "// pub fn ignored_line() {}",
-        "pub type AliasId = u64;",
-        "pub struct Store<'a> {",
-        "    name: &'a str,",
-        "}",
-        "pub enum Status {",
-        "    Ready,",
-        "}",
-        "pub trait Runner {",
-        "    fn execute(&self) -> bool;",
-        "}",
-        "impl<'a> Store<'a> {",
-        "    pub async fn load(&self, key: &'a str) -> String {",
-        `        let _s = r#"${rsBodySecret} fn fake_in_raw() {}"#;`,
-        "        key.to_string()",
-        "    }",
-        "}",
-        "impl<'a> Runner for Store<'a> {",
-        "    fn execute(&self) -> bool {",
-        `        let _ = "${rsBodySecret}";`,
-        "        true",
-        "    }",
-        "}",
-        "pub fn top_helper() -> usize { 42 }",
-      ].join("\n"),
-    );
+    const content = [
+      "/* outer /* nested fn ignored_nested() {} */ still comment */",
+      "// pub fn ignored_line() {}",
+      "pub type AliasId = u64;",
+      "pub struct Store<'a> {",
+      "    name: &'a str,",
+      "}",
+      "pub enum Status {",
+      "    Ready,",
+      "}",
+      "pub trait Runner {",
+      "    fn execute(&self) -> bool;",
+      "}",
+      "impl<'a> Store<'a> {",
+      "    pub async fn load(&self, key: &'a str) -> String {",
+      `        let _s = r#"${rsBodySecret} fn fake_in_raw() {}"#;`,
+      "        key.to_string()",
+      "    }",
+      "}",
+      "impl<'a> Runner for Store<'a> {",
+      "    fn execute(&self) -> bool {",
+      `        let _ = "${rsBodySecret}";`,
+      "        true",
+      "    }",
+      "}",
+      "pub fn top_helper() -> usize { 42 }",
+    ].join("\n");
+    await writeWorkspaceFile(ws.root, "src/lib.rs", content);
 
     const fence = await createWorkspaceFence(ws.root);
     const result = await executeOutlineTool(fence, { subpath: "src/lib.rs" });
 
     expect(result.fileCount).toBe(ONE);
-    const file = result.files[ZERO];
-    expect(file?.language).toBe("rust");
-    const symbols = file?.symbols ?? [];
+    expect(result.outline).toContain("[rust] ===");
+    const symbols = extractOutlineSymbols(content, "rust");
 
     expect(findSymbol(symbols, "ignored_nested")).toBeUndefined();
     expect(findSymbol(symbols, "ignored_line")).toBeUndefined();
@@ -315,37 +303,33 @@ describe("outline read-only tool", () => {
   it("extracts Luau functions, local functions, module methods, and types while ignoring Lua comments", async () => {
     const ws = await makeWorkspace();
     const luauBodySecret = "UNIQUE_LUAU_BODY_SHOULD_NEVER_APPEAR";
-    await writeWorkspaceFile(
-      ws.root,
-      "src/module.luau",
-      [
-        "-- function commented_out()",
-        "--[[",
-        "function block_commented()",
-        "end",
-        "]]",
-        "export type Config = {",
-        "  enabled: boolean,",
-        "}",
-        "type InternalId = string",
-        "local function helper(x: number): number",
-        `  local s = "${luauBodySecret}"`,
-        "  return x",
-        "end",
-        "function Service.create(cfg: Config)",
-        `  return "${luauBodySecret}"`,
-        "end",
-        "function Service:start(port: number): boolean return true end",
-      ].join("\n"),
-    );
+    const content = [
+      "-- function commented_out()",
+      "--[[",
+      "function block_commented()",
+      "end",
+      "]]",
+      "export type Config = {",
+      "  enabled: boolean,",
+      "}",
+      "type InternalId = string",
+      "local function helper(x: number): number",
+      `  local s = "${luauBodySecret}"`,
+      "  return x",
+      "end",
+      "function Service.create(cfg: Config)",
+      `  return "${luauBodySecret}"`,
+      "end",
+      "function Service:start(port: number): boolean return true end",
+    ].join("\n");
+    await writeWorkspaceFile(ws.root, "src/module.luau", content);
 
     const fence = await createWorkspaceFence(ws.root);
     const result = await executeOutlineTool(fence, { subpath: "src/module.luau" });
 
     expect(result.fileCount).toBe(ONE);
-    const file = result.files[ZERO];
-    expect(file?.language).toBe("luau");
-    const symbols = file?.symbols ?? [];
+    expect(result.outline).toContain("[luau] ===");
+    const symbols = extractOutlineSymbols(content, "luau");
 
     expect(findSymbol(symbols, "commented_out")).toBeUndefined();
     expect(findSymbol(symbols, "block_commented")).toBeUndefined();
@@ -369,42 +353,38 @@ describe("outline read-only tool", () => {
   it("extracts Go functions, receiver methods, structs, interfaces, and grouped types", async () => {
     const ws = await makeWorkspace();
     const goBodySecret = "UNIQUE_GO_BODY_SHOULD_NEVER_APPEAR";
-    await writeWorkspaceFile(
-      ws.root,
-      "server.go",
-      [
-        "package main",
-        "// func Commented() {}",
-        "type Server struct {",
-        "  Port int",
-        "}",
-        "type Handler interface {",
-        "  Handle() error",
-        "}",
-        "type (",
-        "  ID string",
-        "  Metrics struct {",
-        "    Count int",
-        "  }",
-        ")",
-        "func NewServer(port int) *Server {",
-        `  _ = "${goBodySecret}"`,
-        "  return &Server{Port: port}",
-        "}",
-        "func (s *Server) Start(ctx string) error {",
-        `  _ = \`${goBodySecret}\``,
-        "  return nil",
-        "}",
-      ].join("\n"),
-    );
+    const content = [
+      "package main",
+      "// func Commented() {}",
+      "type Server struct {",
+      "  Port int",
+      "}",
+      "type Handler interface {",
+      "  Handle() error",
+      "}",
+      "type (",
+      "  ID string",
+      "  Metrics struct {",
+      "    Count int",
+      "  }",
+      ")",
+      "func NewServer(port int) *Server {",
+      `  _ = "${goBodySecret}"`,
+      "  return &Server{Port: port}",
+      "}",
+      "func (s *Server) Start(ctx string) error {",
+      `  _ = \`${goBodySecret}\``,
+      "  return nil",
+      "}",
+    ].join("\n");
+    await writeWorkspaceFile(ws.root, "server.go", content);
 
     const fence = await createWorkspaceFence(ws.root);
     const result = await executeOutlineTool(fence, { subpath: "server.go" });
 
     expect(result.fileCount).toBe(ONE);
-    const file = result.files[ZERO];
-    expect(file?.language).toBe("go");
-    const symbols = file?.symbols ?? [];
+    expect(result.outline).toContain("[go] ===");
+    const symbols = extractOutlineSymbols(content, "go");
 
     expect(findSymbol(symbols, "Commented")).toBeUndefined();
     expect(findSymbol(symbols, "Server", "struct")?.line).toBe(THREE);
@@ -422,46 +402,42 @@ describe("outline read-only tool", () => {
   it("extracts C and C++ namespaces, classes, structs, enums, typedefs, and functions while excluding control-flow keywords", async () => {
     const ws = await makeWorkspace();
     const cppBodySecret = "UNIQUE_CPP_BODY_SHOULD_NEVER_APPEAR";
-    await writeWorkspaceFile(
-      ws.root,
-      "engine.cpp",
-      [
-        "#include <string>",
-        "typedef unsigned long ulong_t;",
-        "namespace core {",
-        "enum class Mode { Fast, Safe };",
-        "struct Config {",
-        "  int timeout;",
-        "};",
-        "class Engine {",
-        "public:",
-        "  int run(int x) {",
-        "    if (x > 0) {",
-        "      for (int i = 0; i < x; ++i) {",
-        "        while (false) {}",
-        "      }",
-        "    }",
-        "    switch (x) { default: break; }",
-        `    const char* s = "${cppBodySecret}";`,
-        "    return x;",
-        "  }",
-        "};",
-        "}",
-        "int compute_sum(int a, int b)",
-        "{",
-        `  const char* hidden = "${cppBodySecret}";`,
-        "  return a + b;",
-        "}",
-      ].join("\n"),
-    );
+    const content = [
+      "#include <string>",
+      "typedef unsigned long ulong_t;",
+      "namespace core {",
+      "enum class Mode { Fast, Safe };",
+      "struct Config {",
+      "  int timeout;",
+      "};",
+      "class Engine {",
+      "public:",
+      "  int run(int x) {",
+      "    if (x > 0) {",
+      "      for (int i = 0; i < x; ++i) {",
+      "        while (false) {}",
+      "      }",
+      "    }",
+      "    switch (x) { default: break; }",
+      `    const char* s = "${cppBodySecret}";`,
+      "    return x;",
+      "  }",
+      "};",
+      "}",
+      "int compute_sum(int a, int b)",
+      "{",
+      `  const char* hidden = "${cppBodySecret}";`,
+      "  return a + b;",
+      "}",
+    ].join("\n");
+    await writeWorkspaceFile(ws.root, "engine.cpp", content);
 
     const fence = await createWorkspaceFence(ws.root);
     const result = await executeOutlineTool(fence, { subpath: "engine.cpp" });
 
     expect(result.fileCount).toBe(ONE);
-    const file = result.files[ZERO];
-    expect(file?.language).toBe("cpp");
-    const symbols = file?.symbols ?? [];
+    expect(result.outline).toContain("[cpp] ===");
+    const symbols = extractOutlineSymbols(content, "cpp");
 
     expect(findSymbol(symbols, "ulong_t", "type")?.line).toBe(TWO);
     expect(findSymbol(symbols, "core", "namespace")?.line).toBe(THREE);
@@ -498,7 +474,7 @@ describe("outline read-only tool", () => {
     const fence = await createWorkspaceFence(ws.root);
 
     const walkResult = await executeOutlineTool(fence, {});
-    expect(walkResult.files.map((file) => file.path)).toEqual(["src/app.ts"]);
+    expect(walkResult.outline).toBe("=== src/app.ts [typescript] ===\nL1 export function realApp()");
     expect(walkResult.fileCount).toBe(ONE);
     expect(walkResult.skippedFiles).toBe(FIVE);
     const serializedWalk = JSON.stringify(walkResult);
@@ -510,13 +486,10 @@ describe("outline read-only tool", () => {
     const explicitDts = await executeOutlineTool(fence, { subpath: "src/types.d.ts" });
     expect(explicitDts.fileCount).toBe(ONE);
     expect(explicitDts.skippedFiles).toBe(ZERO);
-    expect(explicitDts.files[ZERO]?.path).toBe("src/types.d.ts");
-    expect(findSymbol(explicitDts.files[ZERO]?.symbols ?? [], "typedApi", "function")?.line).toBe(
-      ONE,
-    );
+    expect(explicitDts.outline).toBe("=== src/types.d.ts [typescript] ===\nL1 export declare function typedApi(): void");
 
     const globFiltered = await executeOutlineTool(fence, { glob: "src/**/*.ts" });
-    expect(globFiltered.files.map((file) => file.path)).toEqual(["src/app.ts"]);
+    expect(globFiltered.outline).toBe(walkResult.outline);
     expect(globFiltered.skippedFiles).toBe(TWO);
 
     await expect(
@@ -558,8 +531,8 @@ describe("outline read-only tool", () => {
     const symbolCapResult = await executeOutlineTool(fence, { subpath: "many.ts" });
     expect(symbolCapResult.fileCount).toBe(ONE);
     expect(symbolCapResult.truncated).toBe(true);
-    expect(symbolCapResult.files[ZERO]?.truncated).toBe(true);
-    expect(symbolCapResult.files[ZERO]?.symbols.length).toBe(MAX_OUTLINE_SYMBOLS_PER_FILE);
+    expect(symbolCapResult.outline).toContain("=== many.ts [typescript] [truncated] ===");
+    expect(symbolCapResult.outline.split("\n").slice(ONE)).toHaveLength(MAX_OUTLINE_SYMBOLS_PER_FILE);
 
     const budgetWs = await makeWorkspace();
     const paramSuffix = "x".repeat(LONG_PARAM_WIDTH);
@@ -579,6 +552,7 @@ describe("outline read-only tool", () => {
       maxFiles: BUDGET_TEST_FILE_COUNT,
     });
     expect(budgetResult.truncated).toBe(true);
+    expect(budgetResult.byteLength).toBe(Buffer.byteLength(JSON.stringify(budgetResult)));
     expect(budgetResult.byteLength).toBeLessThanOrEqual(DEFAULT_RESPONSE_BYTE_BUDGET);
     expect(Buffer.byteLength(JSON.stringify(budgetResult), "utf8")).toBeLessThanOrEqual(
       DEFAULT_RESPONSE_BYTE_BUDGET,
@@ -589,118 +563,101 @@ describe("outline read-only tool", () => {
     const ws = await makeWorkspace();
     const luauSecret = "LUAU_SINGLE_LINE_BODY_SECRET";
 
-    await writeWorkspaceFile(
-      ws.root,
-      "multiline.py",
-      [
-        "def foo(",
-        "  a: int,",
-        "  b: int,",
-        ") -> int:",
-        "  return a + b",
-        "",
-        "class Calculator:",
-        "  def multiply(",
-        "    self,",
-        "    x: int,",
-        "    y: int,",
-        "  ) -> int:",
-        "    total = x * y",
-        "    return total",
-      ].join("\n"),
-    );
+    const pyContent = [
+      "def foo(",
+      "  a: int,",
+      "  b: int,",
+      ") -> int:",
+      "  return a + b",
+      "",
+      "class Calculator:",
+      "  def multiply(",
+      "    self,",
+      "    x: int,",
+      "    y: int,",
+      "  ) -> int:",
+      "    total = x * y",
+      "    return total",
+    ].join("\n");
+    await writeWorkspaceFile(ws.root, "multiline.py", pyContent);
 
-    await writeWorkspaceFile(
-      ws.root,
-      "callbacks.ts",
-      [
-        "const items = [1, 2, 3];",
-        "const doubled = items.map((x) => x * 2);",
-        "const filtered = items.filter(function (x) { return x > 1; });",
-        "export const Foo = (x: number): number => {",
-        "  return x * 2;",
-        "};",
-        "export const run = async <T>(value: T): Promise<T> => {",
-        "  return value;",
-        "};",
-        "const fn = async function(x: number): Promise<number> {",
-        "  return x;",
-        "};",
-        "const inc = x => x + 1;",
-      ].join("\n"),
-    );
+    const tsContent = [
+      "const items = [1, 2, 3];",
+      "const doubled = items.map((x) => x * 2);",
+      "const filtered = items.filter(function (x) { return x > 1; });",
+      "export const Foo = (x: number): number => {",
+      "  return x * 2;",
+      "};",
+      "export const run = async <T>(value: T): Promise<T> => {",
+      "  return value;",
+      "};",
+      "const fn = async function(x: number): Promise<number> {",
+      "  return x;",
+      "};",
+      "const inc = x => x + 1;",
+    ].join("\n");
+    await writeWorkspaceFile(ws.root, "callbacks.ts", tsContent);
 
-    await writeWorkspaceFile(
-      ws.root,
-      "regex.js",
-      [
-        "const reQuant = /foo{1,3}/;",
-        "const reUnicode = /\\u{1f600}/u;",
-        "const reUnbalanced = /\\{|{/g;",
-        "const ratio = a / b + (c + d) / 2;",
-        "export function afterRegex(v) {",
-        "  return reQuant.test(v) || reUnicode.test(v) || reUnbalanced.test(v) || ratio > 0;",
-        "}",
-        "export class AfterRegexClass {",
-        "  check() {",
-        "    return true;",
-        "  }",
-        "}",
-      ].join("\n"),
-    );
+    const jsContent = [
+      "const reQuant = /foo{1,3}/;",
+      "const reUnicode = /\\u{1f600}/u;",
+      "const reUnbalanced = /\\{|{/g;",
+      "const ratio = a / b + (c + d) / 2;",
+      "export function afterRegex(v) {",
+      "  return reQuant.test(v) || reUnicode.test(v) || reUnbalanced.test(v) || ratio > 0;",
+      "}",
+      "export class AfterRegexClass {",
+      "  check() {",
+      "    return true;",
+      "  }",
+      "}",
+    ].join("\n");
+    await writeWorkspaceFile(ws.root, "regex.js", jsContent);
 
-    await writeWorkspaceFile(
-      ws.root,
-      "aliases.go",
-      [
-        "package domain",
-        "type UserID string",
-        "type AccountID = int64",
-        "func GetUser(id UserID) string {",
-        "  return string(id)",
-        "}",
-        "type (",
-        "  SessionID string",
-        "  Profile struct {",
-        "    Name string",
-        "  }",
-        ")",
-      ].join("\n"),
-    );
+    const goContent = [
+      "package domain",
+      "type UserID string",
+      "type AccountID = int64",
+      "func GetUser(id UserID) string {",
+      "  return string(id)",
+      "}",
+      "type (",
+      "  SessionID string",
+      "  Profile struct {",
+      "    Name string",
+      "  }",
+      ")",
+    ].join("\n");
+    await writeWorkspaceFile(ws.root, "aliases.go", goContent);
 
-    await writeWorkspaceFile(
-      ws.root,
-      "final_types.cpp",
-      [
-        "struct Base {};",
-        "class App final {",
-        "public:",
-        "  void start() {}",
-        "};",
-        "struct Box final : Base {",
-        "  int value;",
-        "};",
-        "class API_EXPORT Widget final : public Base {",
-        "  void render() {}",
-        "};",
-      ].join("\n"),
-    );
+    const cppContent = [
+      "struct Base {};",
+      "class App final {",
+      "public:",
+      "  void start() {}",
+      "};",
+      "struct Box final : Base {",
+      "  int value;",
+      "};",
+      "class API_EXPORT Widget final : public Base {",
+      "  void render() {}",
+      "};",
+    ].join("\n");
+    await writeWorkspaceFile(ws.root, "final_types.cpp", cppContent);
 
-    await writeWorkspaceFile(
-      ws.root,
-      "single_line.luau",
-      [
-        `function M:set(v: number): () self.v = v; local _ = "${luauSecret}" end`,
-        `function add(a: number): number return a + 1 end`,
-        `function M:parse(s: string): number | string | nil self.last = "${luauSecret}" return nil end`,
-        `function M:make(): () -> (number, string) local x = "${luauSecret}" return fn end`,
-      ].join("\n"),
-    );
+    const luauContent = [
+      `function M:set(v: number): () self.v = v; local _ = "${luauSecret}" end`,
+      `function add(a: number): number return a + 1 end`,
+      `function M:parse(s: string): number | string | nil self.last = "${luauSecret}" return nil end`,
+      `function M:make(): () -> (number, string) local x = "${luauSecret}" return fn end`,
+    ].join("\n");
+    await writeWorkspaceFile(ws.root, "single_line.luau", luauContent);
 
     const fence = await createWorkspaceFence(ws.root);
 
     const pyResult = await executeOutlineTool(fence, { subpath: "multiline.py" });
-    const pySymbols = pyResult.files[ZERO]?.symbols ?? [];
+    expect(pyResult.outline).toContain("[python]");
+    const pySymbols = extractOutlineSymbols(pyContent, "python");
     const fooSym = findSymbol(pySymbols, "foo", "function");
     expect(fooSym?.line).toBe(ONE);
     expect(fooSym?.endLine).toBe(FIVE);
@@ -713,7 +670,8 @@ describe("outline read-only tool", () => {
     expect(multSym?.endLine).toBe(FOURTEEN);
 
     const tsResult = await executeOutlineTool(fence, { subpath: "callbacks.ts" });
-    const tsSymbols = tsResult.files[ZERO]?.symbols ?? [];
+    expect(tsResult.outline).toContain("[typescript]");
+    const tsSymbols = extractOutlineSymbols(tsContent, "typescript");
     expect(findSymbol(tsSymbols, "doubled")).toBeUndefined();
     expect(findSymbol(tsSymbols, "filtered")).toBeUndefined();
     expect(findSymbol(tsSymbols, "Foo", "function")?.line).toBe(FOUR);
@@ -722,7 +680,8 @@ describe("outline read-only tool", () => {
     expect(findSymbol(tsSymbols, "inc", "function")?.line).toBe(THIRTEEN);
 
     const jsResult = await executeOutlineTool(fence, { subpath: "regex.js" });
-    const jsSymbols = jsResult.files[ZERO]?.symbols ?? [];
+    expect(jsResult.outline).toContain("[javascript]");
+    const jsSymbols = extractOutlineSymbols(jsContent, "javascript");
     const afterRegexSym = findSymbol(jsSymbols, "afterRegex", "function");
     expect(afterRegexSym?.line).toBe(FIVE);
     expect(afterRegexSym?.endLine).toBe(SEVEN);
@@ -734,7 +693,8 @@ describe("outline read-only tool", () => {
     expect(checkSym?.line).toBe(NINE);
 
     const goResult = await executeOutlineTool(fence, { subpath: "aliases.go" });
-    const goSymbols = goResult.files[ZERO]?.symbols ?? [];
+    expect(goResult.outline).toContain("[go]");
+    const goSymbols = extractOutlineSymbols(goContent, "go");
     const userIdSym = findSymbol(goSymbols, "UserID", "type");
     expect(userIdSym?.line).toBe(TWO);
     expect(userIdSym?.signature).toBe("type UserID string");
@@ -750,7 +710,8 @@ describe("outline read-only tool", () => {
     expect(findSymbol(goSymbols, "Profile", "struct")?.line).toBe(NINE);
 
     const cppResult = await executeOutlineTool(fence, { subpath: "final_types.cpp" });
-    const cppSymbols = cppResult.files[ZERO]?.symbols ?? [];
+    expect(cppResult.outline).toContain("[cpp]");
+    const cppSymbols = extractOutlineSymbols(cppContent, "cpp");
     expect(findSymbol(cppSymbols, "final")).toBeUndefined();
     const appSym = findSymbol(cppSymbols, "App", "class");
     expect(appSym?.line).toBe(TWO);
@@ -762,7 +723,8 @@ describe("outline read-only tool", () => {
     expect(findSymbol(cppSymbols, "render", "method")?.parent).toBe("Widget");
 
     const luauResult = await executeOutlineTool(fence, { subpath: "single_line.luau" });
-    const luauSymbols = luauResult.files[ZERO]?.symbols ?? [];
+    expect(luauResult.outline).toContain("[luau]");
+    const luauSymbols = extractOutlineSymbols(luauContent, "luau");
     const setSym = findSymbol(luauSymbols, "set", "method");
     expect(setSym?.parent).toBe("M");
     expect(setSym?.signature).toBe("function M:set(v: number): ()");

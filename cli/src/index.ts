@@ -17,6 +17,8 @@ export * from "./cli/permaUpdateCommand.js";
 export * from "./cli/prompt.js";
 export * from "./cli/relayLocator.js";
 export * from "./cli/run.js";
+export * from "./cli/serveCommand.js";
+export * from "./cli/serveConstants.js";
 export * from "./cli/sessionHotkeys.js";
 export * from "./cli/setupCommand.js";
 export * from "./cli/setupConstants.js";

@@ -1,11 +1,8 @@
 import fs from "node:fs/promises";
 import {
   DEFAULT_OUTLINE_MAX_FILES,
-  DEFAULT_RESPONSE_BYTE_BUDGET,
   MAX_OUTLINE_FILES,
-  MAX_OUTLINE_SYMBOLS_PER_FILE,
   MAX_SCANNABLE_FILE_BYTES,
-  type OutlineFileResult,
   type OutlineLanguage,
   type OutlineSymbol,
   type OutlineToolInput,
@@ -27,14 +24,19 @@ import { extractLuauSymbols } from "./extractLuau.js";
 import { extractPythonSymbols } from "./extractPython.js";
 import { extractRustSymbols } from "./extractRust.js";
 import { extractTsJsSymbols } from "./extractTsJs.js";
+import { OutlineBuilder } from "./format.js";
+import { extractOutlineImports } from "./imports.js";
 import { detectOutlineLanguage, isTypeScriptDeclarationFile } from "./language.js";
-import { stripSourceForOutline } from "./stripper.js";
+import { stripSourceForOutline, type StrippedSource } from "./stripper.js";
 
 export function extractOutlineSymbols(
   content: string,
   language: OutlineLanguage,
 ): readonly OutlineSymbol[] {
-  const stripped = stripSourceForOutline(content, language);
+  return extractSymbols(stripSourceForOutline(content, language), language);
+}
+
+function extractSymbols(stripped: StrippedSource, language: OutlineLanguage): readonly OutlineSymbol[] {
   switch (language) {
     case "typescript":
     case "javascript":
@@ -53,22 +55,6 @@ export function extractOutlineSymbols(
   }
 }
 
-function measureOutlineBytes(
-  files: readonly OutlineFileResult[],
-  skippedFiles: number,
-  truncated: boolean,
-  byteLengthPlaceholder: number,
-): number {
-  const payload: OutlineToolOutput = {
-    files,
-    fileCount: files.length,
-    skippedFiles,
-    truncated,
-    byteLength: byteLengthPlaceholder,
-  };
-  return Buffer.byteLength(JSON.stringify(payload), UTF8_ENCODING);
-}
-
 export async function executeOutlineTool(
   fence: WorkspaceFence,
   input: OutlineToolInput = {},
@@ -83,9 +69,8 @@ export async function executeOutlineTool(
     input.glob !== undefined ? compileGlobMatcher(input.glob) : null;
 
   const resolvedStart = await fence.resolveAllowedPath(input.subpath);
-  const files: OutlineFileResult[] = [];
+  const builder = new OutlineBuilder();
   let skippedFiles = ZERO;
-  let truncated = false;
   let stopWalking = false;
   const visitedDirs = new Set<string>();
 
@@ -127,78 +112,16 @@ export async function executeOutlineTool(
       return;
     }
 
-    if (files.length >= maxFiles) {
-      truncated = true;
+    if (builder.fileCount >= maxFiles) {
       stopWalking = true;
       return;
     }
 
     const content = await fs.readFile(canonicalPath, UTF8_ENCODING);
-    const extracted = extractOutlineSymbols(content, language);
-    const symbolCapHit = extracted.length > MAX_OUTLINE_SYMBOLS_PER_FILE;
-    const boundedSymbols = symbolCapHit
-      ? extracted.slice(ZERO, MAX_OUTLINE_SYMBOLS_PER_FILE)
-      : extracted;
-
-    const candidate: OutlineFileResult = {
-      path: relativePath,
-      language,
-      symbols: boundedSymbols,
-      truncated: symbolCapHit,
-    };
-
-    files.push(candidate);
-    if (
-      measureOutlineBytes(
-        files,
-        skippedFiles,
-        true,
-        DEFAULT_RESPONSE_BYTE_BUDGET,
-      ) <= DEFAULT_RESPONSE_BYTE_BUDGET
-    ) {
-      if (symbolCapHit) {
-        truncated = true;
-      }
-      return;
-    }
-
-    files.pop();
-    const fittedSymbols: OutlineSymbol[] = [];
-    for (const symbol of boundedSymbols) {
-      fittedSymbols.push(symbol);
-      const partial: OutlineFileResult = {
-        path: relativePath,
-        language,
-        symbols: fittedSymbols,
-        truncated: true,
-      };
-      files.push(partial);
-      if (
-        measureOutlineBytes(
-          files,
-          skippedFiles,
-          true,
-          DEFAULT_RESPONSE_BYTE_BUDGET,
-        ) > DEFAULT_RESPONSE_BYTE_BUDGET
-      ) {
-        files.pop();
-        fittedSymbols.pop();
-        break;
-      }
-      files.pop();
-    }
-
-    if (fittedSymbols.length > ZERO) {
-      files.push({
-        path: relativePath,
-        language,
-        symbols: fittedSymbols,
-        truncated: true,
-      });
-    }
-
-    truncated = true;
-    stopWalking = true;
+    const source = stripSourceForOutline(content, language);
+    const symbols = extractSymbols(source, language);
+    const imports = input.includeImports ? extractOutlineImports(source, language) : undefined;
+    stopWalking = !builder.append(relativePath, language, symbols, imports);
   }
 
   async function walk(canonicalDirPath: string, relativeDirPath: string): Promise<void> {
@@ -226,13 +149,5 @@ export async function executeOutlineTool(
     await walk(resolvedStart.canonicalPath, resolvedStart.relativePath);
   }
 
-  const output: OutlineToolOutput = {
-    files,
-    fileCount: files.length,
-    skippedFiles,
-    truncated,
-    byteLength: ZERO,
-  };
-  output.byteLength = Buffer.byteLength(JSON.stringify(output), UTF8_ENCODING);
-  return output;
+  return builder.finish(skippedFiles, stopWalking);
 }

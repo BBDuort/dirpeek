@@ -261,30 +261,41 @@ export async function saveStoredConfig(
     ...(config.workerName !== undefined ? { workerName: config.workerName } : {}),
     ...(config.accountId !== undefined ? { accountId: config.accountId } : {}),
   });
-  const parentDir = path.dirname(configPath);
-  await ensureConfigDir(parentDir, platform);
+  await ensureConfigDir(path.dirname(configPath), platform);
+  await writePrivateJson(configPath, validated, platform);
+  return validated;
+}
 
+export async function writePrivateJson(
+  configPath: string,
+  data: object,
+  platform: NodeJS.Platform,
+  mode: "replace" | "create" = "replace",
+): Promise<void> {
   const suffix = crypto
     .randomBytes(CLI_TEMP_FILE_RANDOM_BYTES)
     .toString(HEX_ENCODING);
   const tempPath = `${configPath}.${process.pid}.${suffix}${TEMP_FILE_SUFFIX}`;
-  const serialized = `${JSON.stringify(validated, null, CLI_CONFIG_JSON_INDENT)}${NEWLINE_CHAR}`;
+  const serialized = `${JSON.stringify(data, null, CLI_CONFIG_JSON_INDENT)}${NEWLINE_CHAR}`;
 
+  const file = await fs.open(tempPath, "wx", CONFIG_FILE_MODE);
   try {
-    await fs.writeFile(tempPath, serialized, {
-      encoding: UTF8_ENCODING,
-      mode: CONFIG_FILE_MODE,
-    });
-    if (platform !== PLATFORM_WIN32) {
-      await fs.chmod(tempPath, CONFIG_FILE_MODE);
+    try {
+      await file.writeFile(serialized, UTF8_ENCODING);
+      if (platform !== PLATFORM_WIN32) {
+        await file.chmod(CONFIG_FILE_MODE);
+      }
+    } finally {
+      await file.close();
     }
-    await fs.rename(tempPath, configPath);
-  } catch (error) {
+    if (mode === "create") {
+      await fs.link(tempPath, configPath);
+    } else {
+      await fs.rename(tempPath, configPath);
+    }
+  } finally {
     await fs.rm(tempPath, { force: true }).catch(() => undefined);
-    throw error;
   }
-
-  return validated;
 }
 
 export async function resolveOptionalEffectiveConfig(

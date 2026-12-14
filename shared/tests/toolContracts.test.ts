@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   ALLOWED_TOOL_NAMES,
+  DEFAULT_LINE_NUMBERS,
   DEFAULT_OUTLINE_MAX_FILES,
   DEFAULT_RESPONSE_BYTE_BUDGET,
   LINE_TRUNCATION_MARKER,
@@ -8,8 +9,11 @@ import {
   MAX_GIT_REF_LENGTH,
   MAX_GLOB_PATTERN_LENGTH,
   MAX_OUTLINE_FILES,
+  MAX_OUTLINE_IMPORTS_PER_FILE,
   MAX_OUTLINE_SYMBOLS_PER_FILE,
   MAX_SEARCH_LINE_CHARS,
+  MAX_SYMBOL_HINTS,
+  MAX_SYMBOL_QUERY_LENGTH,
   MAX_TREE_GIT_DIFF_STAT_BYTES,
   MAX_TREE_GIT_RECENT_COMMITS,
   MAX_TREE_GIT_STATUS_ENTRIES,
@@ -23,6 +27,7 @@ import {
   type OutlineToolInput,
   type OutlineToolOutput,
   type ReadLinesItemOutput,
+  type ReadLinesToolInput,
   type SearchToolInput,
   type SearchToolOutput,
   type TreeGitInfo,
@@ -55,17 +60,43 @@ describe("tool contracts", () => {
     expect(MAX_TREE_GIT_DIFF_STAT_BYTES).toBeLessThan(DEFAULT_RESPONSE_BYTE_BUDGET);
     expect(MAX_GIT_DIFF_UNTRACKED_FILES).toBeGreaterThan(ZERO);
     expect(MAX_GIT_REF_LENGTH).toBeGreaterThan(ZERO);
+    expect(MAX_SYMBOL_QUERY_LENGTH).toBeGreaterThan(ZERO);
+    expect(MAX_SYMBOL_HINTS).toBeGreaterThan(ZERO);
+    expect(DEFAULT_LINE_NUMBERS).toBe(true);
     expect(DEFAULT_OUTLINE_MAX_FILES).toBeGreaterThan(ZERO);
     expect(MAX_OUTLINE_FILES).toBeGreaterThanOrEqual(DEFAULT_OUTLINE_MAX_FILES);
+    expect(MAX_OUTLINE_IMPORTS_PER_FILE).toBeGreaterThan(ZERO);
     expect(MAX_OUTLINE_SYMBOLS_PER_FILE).toBeGreaterThan(ZERO);
     expect(MAX_GLOB_PATTERN_LENGTH).toBeGreaterThan(ZERO);
     expect(MAX_SEARCH_LINE_CHARS).toBeGreaterThan(ZERO);
     expect(LINE_TRUNCATION_MARKER.length).toBeGreaterThan(ZERO);
   });
 
+  it("supports symbol reads and compact commit metadata", () => {
+    const read: ReadLinesToolInput = {
+      items: [{ path: "app.ts", symbol: "run" }],
+      lineNumbers: false,
+    };
+    const item: ReadLinesItemOutput = {
+      path: "app.ts", symbol: "run", startLine: ONE, endLine: ONE, totalLines: ONE,
+      content: "function run() {}", truncated: false,
+    };
+    expect(item.symbol).toBe(read.items[ZERO]?.symbol);
+
+    const diff: GitDiffToolInput = { commit: "HEAD" };
+    const result: GitDiffToolOutput = {
+      isGitRepository: true, staged: false, commit: "HEAD",
+      commitInfo: { hash: "abc1234", date: "2026-01-01T00:00:00Z", subject: "Initial commit" },
+      diff: "", byteLength: ZERO, truncated: false, excludedFiles: ZERO,
+    };
+    expect(result.commit).toBe(diff.commit);
+    expect(result.commitInfo?.subject).toBe("Initial commit");
+  });
+
   it("supports backward-compatible optional tree and git_diff contract fields", () => {
     const treeInput: TreeToolInput = {
       subpath: "src",
+      glob: "*.ts",
       includeStats: true,
       includeGit: true,
     };
@@ -90,6 +121,7 @@ describe("tool contracts", () => {
       git: repoGitInfo,
     };
 
+    expect(treeInput.glob).toBe("*.ts");
     expect(treeInput.includeStats).toBe(true);
     expect(treeInput.includeGit).toBe(true);
     expect(nonGitInfo.isGitRepository).toBe(false);
@@ -197,28 +229,16 @@ describe("tool contracts", () => {
       subpath: "src",
       glob: "*.ts",
       maxFiles: DEFAULT_OUTLINE_MAX_FILES,
+      includeImports: true,
     };
     const outlineOutput: OutlineToolOutput = {
-      files: [
-        {
-          path: "src/app.ts",
-          language: "typescript",
-          symbols: [
-            {
-              name: "run",
-              kind: "function",
-              signature: "export function run(): void",
-              line: ONE,
-            },
-          ],
-          truncated: false,
-        },
-      ],
+      outline: "=== src/app.ts [typescript] ===\nL1 export function run(): void",
       fileCount: ONE,
       skippedFiles: ZERO,
       truncated: false,
       byteLength: SAMPLE_BYTE_LENGTH,
     };
+    expect(outlineInput.includeImports).toBe(true);
     expect(outlineInput.glob).toBe("*.ts");
     expect(outlineOutput.fileCount).toBe(ONE);
   });

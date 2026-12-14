@@ -293,7 +293,7 @@ export function createLocalMcpHttpServer(
         token,
         mcpRoute.pathToken,
       );
-      if (!authenticated) {
+      if (!authenticated || (options.isTokenCurrent && !(await options.isTokenCurrent()))) {
         req.pause();
         writeLocalUnauthorized(res, true, true);
         return;

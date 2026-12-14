@@ -1,4 +1,4 @@
-import type { OutlineSymbol, OutlineSymbolKind } from "@dirpeek/shared";
+import type { OutlineSymbol } from "@dirpeek/shared";
 import { FIRST_LINE_NUMBER, ONE, ZERO } from "../../constants.js";
 import {
   CHAR_CLOSE_PAREN,
@@ -16,31 +16,12 @@ import {
   TWO,
 } from "./constants.js";
 import {
-  countBracesOnLine,
+  type ExtractedHeader,
   extractHeaderBeforeStop,
   normalizeSignature,
 } from "./language.js";
+import { BraceScopes } from "./braceScopes.js";
 import type { StrippedSource } from "./stripper.js";
-
-interface MutableOutlineSymbol {
-  name: string;
-  kind: OutlineSymbolKind;
-  signature: string;
-  line: number;
-  endLine?: number;
-  parent?: string;
-}
-
-interface CppContainer {
-  readonly kind: "namespace" | "class" | "struct";
-  readonly name: string;
-  readonly bodyDepth: number;
-}
-
-interface OpenSymbolEntry {
-  readonly symbol: MutableOutlineSymbol;
-  readonly outerDepth: number;
-}
 
 const CPP_NAMESPACE_PATTERN = /^namespace\s+([A-Za-z_]\w*(?:::[A-Za-z_]\w*)*)\b/;
 const CPP_CLASS_PREFIX_PATTERN = /^class\s+/;
@@ -98,19 +79,6 @@ function extractCppRecordName(
     }
   }
   return tokens[tokens.length - ONE] ?? null;
-}
-
-function getActiveContainer(
-  containers: readonly CppContainer[],
-  braceDepth: number,
-): CppContainer | undefined {
-  for (let index = containers.length - ONE; index >= ZERO; index -= ONE) {
-    const entry = containers[index];
-    if (entry !== undefined && entry.bodyDepth === braceDepth) {
-      return entry;
-    }
-  }
-  return undefined;
 }
 
 function parseTypedefAlias(codeHeader: string): string | null {
@@ -178,31 +146,21 @@ function parseCallableFromHeader(
 
 export function extractCppSymbols(stripped: StrippedSource): OutlineSymbol[] {
   const { codeLines, noCommentLines } = stripped;
-  const symbols: MutableOutlineSymbol[] = [];
-  const containers: CppContainer[] = [];
-  const openSymbols: OpenSymbolEntry[] = [];
-  let pendingSymbol: OpenSymbolEntry | null = null;
-  let pendingContainer: {
-    readonly kind: "namespace" | "class" | "struct";
-    readonly name: string;
-    readonly outerDepth: number;
-  } | null = null;
-  let braceDepth = ZERO;
+  const symbols: OutlineSymbol[] = [];
+  const scopes = new BraceScopes(codeLines);
 
   for (let lineIdx = ZERO; lineIdx < codeLines.length; lineIdx += ONE) {
     const codeLine = codeLines[lineIdx] ?? "";
     const trimmedCode = codeLine.trim();
-    const depthBeforeLine = braceDepth;
     const lineNumber = lineIdx + FIRST_LINE_NUMBER;
-    const activeContainer = getActiveContainer(containers, depthBeforeLine);
+    const activeContainer = scopes.container;
     const isTopLevelOrNamespace =
-      depthBeforeLine === ZERO || activeContainer?.kind === "namespace";
+      scopes.topLevel || activeContainer?.kind === "namespace";
     const isRecordBody =
       activeContainer?.kind === "class" || activeContainer?.kind === "struct";
 
-    let matchedSymbol: MutableOutlineSymbol | null = null;
-    let matchedContainerKind: "namespace" | "class" | "struct" | null = null;
-    let matchedBlockCapable = false;
+    let matchedSymbol: OutlineSymbol | null = null;
+    let header: ExtractedHeader | undefined;
 
     if (
       trimmedCode.length > ZERO &&
@@ -236,12 +194,7 @@ export function extractCppSymbols(stripped: StrippedSource): OutlineSymbol[] {
           CPP_TYPEDEF_PATTERN.test(trimmedCode);
 
         if (nsMatch?.[ONE] !== undefined) {
-          const header = extractHeaderBeforeStop(
-            codeLines,
-            noCommentLines,
-            lineIdx,
-            `${CHAR_OPEN_BRACE}${CHAR_SEMICOLON}`,
-          );
+          header = extractHeaderBeforeStop(codeLines, noCommentLines, lineIdx);
           if (header.stopChar === CHAR_OPEN_BRACE) {
             matchedSymbol = {
               name: nsMatch[ONE],
@@ -250,16 +203,9 @@ export function extractCppSymbols(stripped: StrippedSource): OutlineSymbol[] {
               line: lineNumber,
               ...(parentNamespace !== undefined ? { parent: parentNamespace } : {}),
             };
-            matchedContainerKind = "namespace";
-            matchedBlockCapable = true;
           }
         } else if (className !== null) {
-          const header = extractHeaderBeforeStop(
-            codeLines,
-            noCommentLines,
-            lineIdx,
-            `${CHAR_OPEN_BRACE}${CHAR_SEMICOLON}`,
-          );
+          header = extractHeaderBeforeStop(codeLines, noCommentLines, lineIdx);
           if (header.stopChar === CHAR_OPEN_BRACE) {
             matchedSymbol = {
               name: className,
@@ -268,16 +214,9 @@ export function extractCppSymbols(stripped: StrippedSource): OutlineSymbol[] {
               line: lineNumber,
               ...(parentNamespace !== undefined ? { parent: parentNamespace } : {}),
             };
-            matchedContainerKind = "class";
-            matchedBlockCapable = true;
           }
         } else if (structName !== null) {
-          const header = extractHeaderBeforeStop(
-            codeLines,
-            noCommentLines,
-            lineIdx,
-            `${CHAR_OPEN_BRACE}${CHAR_SEMICOLON}`,
-          );
+          header = extractHeaderBeforeStop(codeLines, noCommentLines, lineIdx);
           if (header.stopChar === CHAR_OPEN_BRACE) {
             matchedSymbol = {
               name: structName,
@@ -286,16 +225,9 @@ export function extractCppSymbols(stripped: StrippedSource): OutlineSymbol[] {
               line: lineNumber,
               ...(parentNamespace !== undefined ? { parent: parentNamespace } : {}),
             };
-            matchedContainerKind = "struct";
-            matchedBlockCapable = true;
           }
         } else if (enumMatch?.[ONE] !== undefined) {
-          const header = extractHeaderBeforeStop(
-            codeLines,
-            noCommentLines,
-            lineIdx,
-            `${CHAR_OPEN_BRACE}${CHAR_SEMICOLON}`,
-          );
+          header = extractHeaderBeforeStop(codeLines, noCommentLines, lineIdx);
           if (header.stopChar === CHAR_OPEN_BRACE) {
             matchedSymbol = {
               name: enumMatch[ONE],
@@ -304,15 +236,9 @@ export function extractCppSymbols(stripped: StrippedSource): OutlineSymbol[] {
               line: lineNumber,
               ...(parentNamespace !== undefined ? { parent: parentNamespace } : {}),
             };
-            matchedBlockCapable = true;
           }
         } else if (usingMatch?.[ONE] !== undefined) {
-          const header = extractHeaderBeforeStop(
-            codeLines,
-            noCommentLines,
-            lineIdx,
-            CHAR_SEMICOLON,
-          );
+          header = extractHeaderBeforeStop(codeLines, noCommentLines, lineIdx, "alias");
           matchedSymbol = {
             name: usingMatch[ONE],
             kind: "type",
@@ -321,12 +247,7 @@ export function extractCppSymbols(stripped: StrippedSource): OutlineSymbol[] {
             ...(parentNamespace !== undefined ? { parent: parentNamespace } : {}),
           };
         } else if (isTypedef) {
-          const header = extractHeaderBeforeStop(
-            codeLines,
-            noCommentLines,
-            lineIdx,
-            `${CHAR_OPEN_BRACE}${CHAR_SEMICOLON}`,
-          );
+          header = extractHeaderBeforeStop(codeLines, noCommentLines, lineIdx);
           if (header.stopChar === CHAR_SEMICOLON) {
             const aliasName = parseTypedefAlias(header.codeHeader);
             if (aliasName !== null) {
@@ -343,12 +264,7 @@ export function extractCppSymbols(stripped: StrippedSource): OutlineSymbol[] {
           trimmedCode.includes(CHAR_OPEN_PAREN) ||
           CPP_TEMPLATE_PREFIX_PATTERN.test(trimmedCode)
         ) {
-          const header = extractHeaderBeforeStop(
-            codeLines,
-            noCommentLines,
-            lineIdx,
-            `${CHAR_OPEN_BRACE}${CHAR_SEMICOLON}`,
-          );
+          header = extractHeaderBeforeStop(codeLines, noCommentLines, lineIdx);
           if (header.stopChar === CHAR_OPEN_BRACE) {
             const callable = parseCallableFromHeader(header.codeHeader, false);
             if (callable !== null) {
@@ -360,18 +276,12 @@ export function extractCppSymbols(stripped: StrippedSource): OutlineSymbol[] {
                 line: lineNumber,
                 ...(parent !== undefined ? { parent } : {}),
               };
-              matchedBlockCapable = true;
             }
           }
         }
       } else if (isRecordBody && activeContainer !== undefined) {
         if (trimmedCode.includes(CHAR_OPEN_PAREN)) {
-          const header = extractHeaderBeforeStop(
-            codeLines,
-            noCommentLines,
-            lineIdx,
-            `${CHAR_OPEN_BRACE}${CHAR_SEMICOLON}`,
-          );
+          header = extractHeaderBeforeStop(codeLines, noCommentLines, lineIdx);
           const isDefinition = header.stopChar === CHAR_OPEN_BRACE;
           const isVirtualDecl =
             header.stopChar === CHAR_SEMICOLON &&
@@ -386,7 +296,6 @@ export function extractCppSymbols(stripped: StrippedSource): OutlineSymbol[] {
                 line: lineNumber,
                 parent: activeContainer.name,
               };
-              matchedBlockCapable = isDefinition;
             }
           }
         }
@@ -395,63 +304,8 @@ export function extractCppSymbols(stripped: StrippedSource): OutlineSymbol[] {
 
     if (matchedSymbol !== null) {
       symbols.push(matchedSymbol);
-      if (matchedBlockCapable) {
-        pendingSymbol = { symbol: matchedSymbol, outerDepth: depthBeforeLine };
-      }
-      if (matchedContainerKind !== null && matchedBlockCapable) {
-        pendingContainer = {
-          kind: matchedContainerKind,
-          name: matchedSymbol.name,
-          outerDepth: depthBeforeLine,
-        };
-      }
     }
-
-    const { opens, closes } = countBracesOnLine(codeLine);
-    if (opens > ZERO) {
-      if (pendingSymbol !== null && depthBeforeLine <= pendingSymbol.outerDepth) {
-        if (depthBeforeLine + opens - closes <= pendingSymbol.outerDepth) {
-          pendingSymbol.symbol.endLine = lineNumber;
-        } else {
-          openSymbols.push(pendingSymbol);
-        }
-        pendingSymbol = null;
-      }
-      if (pendingContainer !== null && depthBeforeLine <= pendingContainer.outerDepth) {
-        if (depthBeforeLine + opens - closes > pendingContainer.outerDepth) {
-          containers.push({
-            kind: pendingContainer.kind,
-            name: pendingContainer.name,
-            bodyDepth: pendingContainer.outerDepth + ONE,
-          });
-        }
-        pendingContainer = null;
-      }
-    } else if (trimmedCode.includes(CHAR_SEMICOLON)) {
-      pendingSymbol = null;
-      pendingContainer = null;
-    }
-
-    braceDepth = Math.max(ZERO, braceDepth + opens - closes);
-
-    while (openSymbols.length > ZERO) {
-      const top = openSymbols[openSymbols.length - ONE];
-      if (top !== undefined && braceDepth <= top.outerDepth) {
-        top.symbol.endLine = lineNumber;
-        openSymbols.pop();
-      } else {
-        break;
-      }
-    }
-
-    while (containers.length > ZERO) {
-      const top = containers[containers.length - ONE];
-      if (top !== undefined && braceDepth < top.bodyDepth) {
-        containers.pop();
-      } else {
-        break;
-      }
-    }
+    lineIdx = scopes.advance(lineIdx, matchedSymbol, header);
   }
 
   return symbols;

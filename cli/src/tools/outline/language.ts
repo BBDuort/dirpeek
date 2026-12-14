@@ -1,13 +1,24 @@
 import path from "node:path";
 import type { OutlineLanguage } from "@dirpeek/shared";
-import { ONE, ZERO } from "../../constants.js";
+import { NEWLINE_CHAR, ONE, ZERO } from "../../constants.js";
 import {
+  CHAR_AMPERSAND,
+  CHAR_CLOSE_BRACKET,
   CHAR_CLOSE_BRACE,
+  CHAR_COLON,
+  CHAR_DASH,
+  CHAR_EQUALS,
+  CHAR_GREATER_THAN,
+  CHAR_LESS_THAN,
+  CHAR_OPEN_BRACKET,
+  CHAR_PIPE,
+  CHAR_SEMICOLON,
   CHAR_CLOSE_PAREN,
   CHAR_OPEN_BRACE,
   CHAR_OPEN_PAREN,
   CHAR_SPACE,
   MAX_HEADER_LOOKAHEAD_LINES,
+  MAX_NESTED_HEADER_LINES,
   MAX_OUTLINE_SIGNATURE_CHARS,
   NOT_FOUND_INDEX,
   OUTLINE_EXTENSION_TO_LANGUAGE,
@@ -20,7 +31,11 @@ export interface ExtractedHeader {
   readonly displayHeader: string;
   readonly endLineIndex: number;
   readonly stopChar: string;
+  readonly stopColumn: number;
 }
+
+const TS_DECLARATION_START =
+  /^\s*(?:export|declare|async\s+function|function|class|interface|type|enum|namespace|const|let|var)\s+/;
 
 export function isTypeScriptDeclarationFile(relativePosixPath: string): boolean {
   const lower = relativePosixPath.toLowerCase();
@@ -33,7 +48,11 @@ export function detectOutlineLanguage(relativePosixPath: string): OutlineLanguag
 }
 
 export function normalizeSignature(raw: string): string {
-  const collapsed = raw.replace(/\s+/g, CHAR_SPACE).trim();
+  const collapsed = raw
+    .replace(/\(\n[ \t]*/g, CHAR_OPEN_PAREN)
+    .replace(/,?\n[ \t]*\)/g, CHAR_CLOSE_PAREN)
+    .replace(/\s+/g, CHAR_SPACE)
+    .trim();
   if (collapsed.length <= MAX_OUTLINE_SIGNATURE_CHARS) {
     return collapsed;
   }
@@ -41,69 +60,103 @@ export function normalizeSignature(raw: string): string {
   return `${collapsed.slice(ZERO, sliceLen).trimEnd()}${SIGNATURE_ELLIPSIS}`;
 }
 
-export function countBracesOnLine(line: string): { readonly opens: number; readonly closes: number } {
-  let opens = ZERO;
-  let closes = ZERO;
-  for (let index = ZERO; index < line.length; index += ONE) {
-    const ch = line[index];
-    if (ch === CHAR_OPEN_BRACE) {
-      opens += ONE;
-    } else if (ch === CHAR_CLOSE_BRACE) {
-      closes += ONE;
-    }
-  }
-  return { opens, closes };
-}
-
 export function extractHeaderBeforeStop(
   codeLines: readonly string[],
   noCommentLines: readonly string[],
   startIndex: number,
-  stopChars: string,
+  mode: "declaration" | "ts" | "goFunction" | "singleLine" | "alias" = "declaration",
 ): ExtractedHeader {
   const codeParts: string[] = [];
   const displayParts: string[] = [];
-  const maxIndex = Math.min(codeLines.length - ONE, startIndex + MAX_HEADER_LOOKAHEAD_LINES);
-  let parenDepth = ZERO;
+  const closing: string[] = [];
+  const limit = startIndex + (mode === "singleLine" ? ZERO : MAX_HEADER_LOOKAHEAD_LINES);
+  const end = Math.min(startIndex + MAX_NESTED_HEADER_LINES, codeLines.length);
+  let previous = "";
+  let returnType = false;
+  let lineIdx = startIndex;
 
-  for (let lineIdx = startIndex; lineIdx <= maxIndex; lineIdx += ONE) {
-    const codeLine = codeLines[lineIdx] ?? "";
-    const displayLine = noCommentLines[lineIdx] ?? "";
-
-    let stopPos = NOT_FOUND_INDEX;
-    let foundChar = "";
-    for (let charIdx = ZERO; charIdx < codeLine.length; charIdx += ONE) {
-      const ch = codeLine[charIdx];
-      if (ch === CHAR_OPEN_PAREN) {
-        parenDepth += ONE;
-      } else if (ch === CHAR_CLOSE_PAREN) {
-        parenDepth = Math.max(ZERO, parenDepth - ONE);
-      } else if (parenDepth === ZERO && ch !== undefined && stopChars.includes(ch)) {
-        stopPos = charIdx;
-        foundChar = ch;
-        break;
+  for (; lineIdx < end; lineIdx += ONE) {
+    const code = codeLines[lineIdx] ?? "";
+    const display = noCommentLines[lineIdx] ?? "";
+    if (
+      mode === "ts" &&
+      lineIdx > startIndex &&
+      closing.length === ZERO &&
+      previous !== CHAR_EQUALS &&
+      TS_DECLARATION_START.test(code)
+    ) {
+      break;
+    }
+    for (let column = ZERO; column < code.length; column += ONE) {
+      const ch = code[column];
+      if (ch === undefined || /\s/.test(ch)) {
+        if (display[column]?.trim()) {
+          previous = display[column] ?? "";
+        }
+        continue;
       }
+      const expected = closing.at(-ONE);
+      if (ch === expected) {
+        if (ch !== CHAR_GREATER_THAN || (previous !== CHAR_EQUALS && previous !== CHAR_DASH)) {
+          closing.pop();
+        }
+      } else if (ch === CHAR_OPEN_PAREN) {
+        closing.push(CHAR_CLOSE_PAREN);
+      } else if (ch === CHAR_OPEN_BRACKET) {
+        closing.push(CHAR_CLOSE_BRACKET);
+      } else if (
+        ch === CHAR_LESS_THAN &&
+        (expected === undefined || expected === CHAR_GREATER_THAN)
+      ) {
+        closing.push(CHAR_GREATER_THAN);
+      } else if (
+        expected === undefined &&
+        mode === "ts" &&
+        ch === CHAR_COLON &&
+        previous === CHAR_CLOSE_PAREN
+      ) {
+        returnType = true;
+      } else if (ch === CHAR_OPEN_BRACE || ch === CHAR_SEMICOLON) {
+        const inlineType = returnType &&
+          (previous === CHAR_COLON || previous === CHAR_AMPERSAND || previous === CHAR_PIPE);
+        const goType = mode === "goFunction" &&
+          /\b(?:struct|interface)\s*$/.test(code.slice(ZERO, column));
+        const terminator = ch === CHAR_SEMICOLON &&
+          (expected === undefined || expected === CHAR_GREATER_THAN);
+        const body = ch === CHAR_OPEN_BRACE && expected === undefined &&
+          mode !== "alias" && !inlineType && !goType;
+        if (terminator || body) {
+          codeParts.push(code.slice(ZERO, column));
+          displayParts.push(display.slice(ZERO, column));
+          return {
+            codeHeader: codeParts.join(CHAR_SPACE),
+            displayHeader: displayParts.join(NEWLINE_CHAR),
+            endLineIndex: lineIdx,
+            stopChar: ch,
+            stopColumn: column,
+          };
+        }
+        if (ch === CHAR_OPEN_BRACE) {
+          closing.push(CHAR_CLOSE_BRACE);
+        }
+      }
+      previous = ch;
     }
 
-    if (stopPos !== NOT_FOUND_INDEX) {
-      codeParts.push(codeLine.slice(ZERO, stopPos));
-      displayParts.push(displayLine.slice(ZERO, stopPos));
-      return {
-        codeHeader: codeParts.join(CHAR_SPACE),
-        displayHeader: displayParts.join(CHAR_SPACE),
-        endLineIndex: lineIdx,
-        stopChar: foundChar,
-      };
+    codeParts.push(code);
+    displayParts.push(display);
+    const awaitingBody = previous === CHAR_CLOSE_PAREN || previous === CHAR_CLOSE_BRACE ||
+      previous === CHAR_GREATER_THAN || previous === CHAR_COLON;
+    if (mode === "singleLine" || (lineIdx >= limit && closing.length === ZERO && !awaitingBody)) {
+      break;
     }
-
-    codeParts.push(codeLine);
-    displayParts.push(displayLine);
   }
 
   return {
     codeHeader: codeParts.join(CHAR_SPACE),
-    displayHeader: displayParts.join(CHAR_SPACE),
-    endLineIndex: maxIndex,
+    displayHeader: displayParts.join(NEWLINE_CHAR),
+    endLineIndex: startIndex + codeParts.length - ONE,
     stopChar: "",
+    stopColumn: NOT_FOUND_INDEX,
   };
 }

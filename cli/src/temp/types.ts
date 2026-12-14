@@ -4,6 +4,7 @@ import type { RelayAuditEvent } from "../relay/types.js";
 export interface LocalMcpHttpServerOptions {
   readonly dispatcher: McpDispatcher;
   readonly token: string;
+  readonly isTokenCurrent?: () => Promise<boolean>;
   readonly port?: number;
   readonly maxPayloadBytes?: number;
   readonly onAuditEvent?: (event: RelayAuditEvent) => void;

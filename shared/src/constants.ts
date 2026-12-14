@@ -1,7 +1,7 @@
 export const MCP_PROTOCOL_VERSION = "2025-03-26";
 export const JSON_RPC_VERSION = "2.0";
 export const SERVER_NAME = "dirpeek";
-export const SERVER_VERSION = "0.4.0";
+export const SERVER_VERSION = "0.5.0";
 
 export const PARSE_ERROR = -32700;
 export const INVALID_REQUEST = -32600;
@@ -73,6 +73,9 @@ export const LINE_TRUNCATION_MARKER = "...[truncated]";
 
 export const MAX_READ_BATCH_ITEMS = 8;
 export const DEFAULT_READ_LINES_LIMIT = 200;
+export const DEFAULT_LINE_NUMBERS = true;
+export const MAX_SYMBOL_QUERY_LENGTH = 256;
+export const MAX_SYMBOL_HINTS = 15;
 export const MAX_LINES_PER_FILE = 400;
 
 export const DEFAULT_RESPONSE_BYTE_BUDGET = 65536;
@@ -89,6 +92,7 @@ export const MAX_GIT_REF_LENGTH = 256;
 export const DEFAULT_OUTLINE_MAX_FILES = 30;
 export const MAX_OUTLINE_FILES = 100;
 export const MAX_OUTLINE_SYMBOLS_PER_FILE = 100;
+export const MAX_OUTLINE_IMPORTS_PER_FILE = 30;
 export const MAX_GLOB_PATTERN_LENGTH = 256;
 
 export const SECRET_DENYLIST_PATTERNS = [

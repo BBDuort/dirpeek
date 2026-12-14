@@ -213,12 +213,7 @@ export function attachSessionHotkeys(
     }
   };
 
-  handlers.stdin.on("data", handleData);
-  if (typeof handlers.stdin.resume === "function") {
-    handlers.stdin.resume();
-  }
-
-  return () => {
+  const detach = (): void => {
     if (detached) {
       return;
     }
@@ -237,4 +232,15 @@ export function attachSessionHotkeys(
       handlers.stdin.pause();
     }
   };
+
+  try {
+    handlers.stdin.on("data", handleData);
+    if (typeof handlers.stdin.resume === "function") {
+      handlers.stdin.resume();
+    }
+    return detach;
+  } catch (error) {
+    detach();
+    throw error;
+  }
 }

@@ -239,62 +239,55 @@ function extractLuauTypeSignature(
   return normalizeSignature(displayLine.slice(ZERO, stopIdx));
 }
 
+const BLOCK_TOKEN = /\b(?:function|if|do|repeat|end|until)\b/g;
+const IF_EXPRESSION_PREFIX = /(?:[=(:,\[]|\breturn)\s*$/;
+
 export function extractLuauSymbols(stripped: StrippedSource): OutlineSymbol[] {
   const { codeLines, noCommentLines } = stripped;
   const symbols: OutlineSymbol[] = [];
+  const blocks: (OutlineSymbol | undefined)[] = [];
 
   for (let lineIdx = ZERO; lineIdx < codeLines.length; lineIdx += ONE) {
     const codeLine = codeLines[lineIdx] ?? "";
-    const displayLine = noCommentLines[lineIdx] ?? "";
     const trimmedCode = codeLine.trim();
-    if (trimmedCode.length === ZERO) {
-      continue;
+    const line = lineIdx + FIRST_LINE_NUMBER;
+    const rawName = LUAU_FUNCTION_PATTERN.exec(trimmedCode)?.[ONE];
+    let declaration: OutlineSymbol | undefined;
+    if (rawName) {
+      const separator = Math.max(rawName.lastIndexOf(CHAR_COLON), rawName.lastIndexOf(CHAR_DOT));
+      declaration = {
+        name: rawName.slice(separator + ONE),
+        kind: rawName[separator] === CHAR_COLON ? "method" : "function",
+        signature: extractLuauFunctionSignature(codeLines, noCommentLines, lineIdx),
+        line,
+        ...(separator !== NOT_FOUND_INDEX ? { parent: rawName.slice(ZERO, separator) } : {}),
+      };
+      symbols.push(declaration);
+    } else {
+      const typeName = LUAU_TYPE_PATTERN.exec(trimmedCode)?.[ONE];
+      if (typeName) {
+        symbols.push({
+          name: typeName,
+          kind: "type",
+          signature: extractLuauTypeSignature(codeLine, noCommentLines[lineIdx] ?? ""),
+          line,
+        });
+      }
     }
 
-    const lineNumber = lineIdx + FIRST_LINE_NUMBER;
-    const fnMatch = LUAU_FUNCTION_PATTERN.exec(trimmedCode);
-    if (fnMatch?.[ONE] !== undefined) {
-      const rawName = fnMatch[ONE];
-      const signature = extractLuauFunctionSignature(codeLines, noCommentLines, lineIdx);
-      const colonIdx = rawName.lastIndexOf(CHAR_COLON);
-      if (colonIdx !== NOT_FOUND_INDEX) {
-        symbols.push({
-          name: rawName.slice(colonIdx + ONE),
-          kind: "method",
-          signature,
-          line: lineNumber,
-          parent: rawName.slice(ZERO, colonIdx),
-        });
-        continue;
+    for (const token of codeLine.matchAll(BLOCK_TOKEN)) {
+      const keyword = token[ZERO];
+      if (keyword === "function") {
+        blocks.push(declaration);
+        declaration = undefined;
+      } else if (keyword === "end" || keyword === "until") {
+        const closed = blocks.pop();
+        if (closed) {
+          closed.endLine = line;
+        }
+      } else if (keyword !== "if" || !IF_EXPRESSION_PREFIX.test(codeLine.slice(ZERO, token.index))) {
+        blocks.push(undefined);
       }
-      const dotIdx = rawName.lastIndexOf(CHAR_DOT);
-      if (dotIdx !== NOT_FOUND_INDEX) {
-        symbols.push({
-          name: rawName.slice(dotIdx + ONE),
-          kind: "function",
-          signature,
-          line: lineNumber,
-          parent: rawName.slice(ZERO, dotIdx),
-        });
-        continue;
-      }
-      symbols.push({
-        name: rawName,
-        kind: "function",
-        signature,
-        line: lineNumber,
-      });
-      continue;
-    }
-
-    const typeMatch = LUAU_TYPE_PATTERN.exec(trimmedCode);
-    if (typeMatch?.[ONE] !== undefined) {
-      symbols.push({
-        name: typeMatch[ONE],
-        kind: "type",
-        signature: extractLuauTypeSignature(codeLine, displayLine),
-        line: lineNumber,
-      });
     }
   }
 

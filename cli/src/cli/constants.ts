@@ -37,6 +37,7 @@ export const TERMINAL_CONTROL_PATTERN = /[\u0000-\u001f\u007f-\u009f\u2028\u2029
 
 export const COMMAND_INIT = "init";
 export const COMMAND_PERMA = "perma";
+export const COMMAND_SERVE = "serve";
 export const COMMAND_SETUP = "setup";
 export const COMMAND_TEMP = "temp";
 export const COMMAND_URL = "url";
@@ -55,6 +56,10 @@ export const FLAG_SECRET_PREFIX = "--secret=";
 export const FLAG_GENERATE_SECRET = "--generate-secret";
 export const FLAG_COPY = "--copy";
 export const FLAG_REVEAL = "--reveal";
+export const FLAG_PORT = "--port";
+export const FLAG_PUBLIC_URL = "--public-url";
+export const FLAG_STICKY = "--sticky";
+export const FLAG_ROTATE = "--rotate";
 export const FLAG_UPDATE = "--update";
 export const FLAG_YES_LONG = "--yes";
 export const FLAG_YES_SHORT = "-y";

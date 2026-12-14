@@ -26,6 +26,7 @@ import {
 } from "../security/pathGuard.js";
 import { isSecretDeniedPath } from "../security/secretDenylist.js";
 import { type WorkspaceFence } from "../security/workspaceFence.js";
+import { buildGitDiffArgs, type GitDiffQuery } from "./gitDiffArgs.js";
 import { runGitCommand } from "./gitRunner.js";
 
 export type GitCommandRunner = (
@@ -39,10 +40,7 @@ export interface FencedGitPathOptions {
   readonly rejectBinaryExtension?: boolean;
 }
 
-export interface FencedNumstatQueryOptions {
-  readonly staged: boolean;
-  readonly baseRef?: string;
-  readonly paths: readonly string[];
+export interface FencedNumstatQueryOptions extends GitDiffQuery {
   readonly runGit?: GitCommandRunner;
 }
 
@@ -243,34 +241,13 @@ export async function collectFencedNumstatEntries(
   fence: WorkspaceFence,
   options: FencedNumstatQueryOptions,
 ): Promise<readonly FencedNumstatEntry[]> {
-  const gitArgs: string[] = [
-    GIT_FLAG_LITERAL_PATHSPECS,
-    "diff",
-    "--numstat",
-    "-z",
-    "--relative",
-    "--no-ext-diff",
-    "--no-textconv",
-  ];
-  if (options.staged) {
-    gitArgs.push("--cached");
-  } else if (options.baseRef !== undefined) {
-    gitArgs.push(options.baseRef);
-  }
-  gitArgs.push("--");
-  if (options.paths.length > ZERO) {
-    gitArgs.push(...options.paths);
-  } else {
-    gitArgs.push(ROOT_RELATIVE_PATH);
-  }
-
+  const gitArgs = buildGitDiffArgs(options, "numstat");
   const executeGit = options.runGit ?? runGitCommand;
   let rawNumstat: string;
   try {
     rawNumstat = await executeGit(fence.canonicalRoot, gitArgs);
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    throw new ToolExecutionError(`git diff --numstat failed: ${message}`);
+  } catch {
+    throw new ToolExecutionError("git diff --numstat failed");
   }
 
   if (rawNumstat.length === ZERO) {
@@ -397,12 +374,7 @@ export async function collectFencedDiffStat(
   fence: WorkspaceFence,
   options: FencedDiffStatOptions,
 ): Promise<FencedDiffStatResult> {
-  const entries = await collectFencedNumstatEntries(fence, {
-    staged: options.staged,
-    ...(options.baseRef !== undefined ? { baseRef: options.baseRef } : {}),
-    paths: options.paths,
-    ...(options.runGit !== undefined ? { runGit: options.runGit } : {}),
-  });
+  const entries = await collectFencedNumstatEntries(fence, options);
 
   if (entries.length === ZERO) {
     return {

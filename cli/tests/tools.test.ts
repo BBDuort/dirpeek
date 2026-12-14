@@ -14,6 +14,7 @@ import {
   MCP_METHOD_TOOLS_CALL,
   TOOL_OUTLINE,
   TOOL_SEARCH,
+  TOOL_TREE,
 } from "@dirpeek/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -81,6 +82,55 @@ async function makeWorkspace(): Promise<TempWorkspace> {
 }
 
 describe("bounded read-only tools", () => {
+  it("tree charges only matching files and ancestors against the entry budget", async () => {
+    const ws = await makeWorkspace();
+    await writeWorkspaceFile(ws.root, "aaa/empty/note.txt", "");
+    await writeWorkspaceFile(ws.root, "aaa/other.ts", "");
+    await writeWorkspaceFile(ws.root, "src/a/note.txt", "");
+    await writeWorkspaceFile(ws.root, "src/lib/index.tsx", "");
+    await writeWorkspaceFile(ws.root, "src/lib/readme.md", "");
+    await writeWorkspaceFile(ws.root, "src/z/skip.js", "");
+    const fence = await createWorkspaceFence(ws.root);
+    const glob = "src/**/*.{ts,tsx}";
+    const result = await executeTreeTool(fence, { glob, maxEntries: THREE });
+    expect(result.tree).toBe(".\n  src/\n    lib/\n      index.tsx");
+    expect(result.entryCount).toBe(THREE);
+    expect(result.truncated).toBe(false);
+    const folded = await executeTreeTool(fence, { glob, depth: ONE });
+    expect(folded.tree).toBe(".\n  src/ (3 items)");
+    const none = await executeTreeTool(fence, { glob: "*.rs", maxEntries: ONE });
+    expect(none).toMatchObject({ tree: ".", entryCount: ZERO, truncated: false });
+    await expect(executeTreeTool(fence, { glob: "*.{" })).rejects.toBeInstanceOf(InvalidParamsError);
+  });
+
+  it("tree counts only direct allowed children at the depth limit", async () => {
+    const ws = await makeWorkspace();
+    await writeWorkspaceFile(ws.root, ".gitignore", "ignored.ts\n");
+    await writeWorkspaceFile(ws.root, "src/empty/.env", "");
+    await writeWorkspaceFile(ws.root, "src/one/ignored.ts", "");
+    await writeWorkspaceFile(ws.root, "src/one/file.ts", "");
+    await writeWorkspaceFile(ws.root, "src/two/a/nested.ts", "");
+    await writeWorkspaceFile(ws.root, "src/two/b.txt", "");
+    await writeWorkspaceFile(ws.root, "src/two/.env.local", "");
+    await createDirEscapeLink(ws.outsideRoot, path.join(ws.root, "src/two/escape"));
+    const fence = await createWorkspaceFence(ws.root);
+    const result = await executeTreeTool(fence, { subpath: "src", depth: ONE });
+    expect(result.tree).toBe("src\n  empty/\n  one/ (1 item)\n  two/ (2 items)");
+    expect(result.entryCount).toBe(THREE);
+    expect(result.truncated).toBe(false);
+  });
+
+  it("tree globs handle directory aliases and stop ancestor cycles", async () => {
+    const ws = await makeWorkspace();
+    await writeWorkspaceFile(ws.root, "src/lib/index.ts", "");
+    await createDirEscapeLink(path.join(ws.root, "src"), path.join(ws.root, "alias"));
+    await createDirEscapeLink(ws.root, path.join(ws.root, "src/loop"));
+    const fence = await createWorkspaceFence(ws.root);
+    const result = await executeTreeTool(fence, { glob: "src/**/*.ts" });
+    expect(result.tree).toBe(".\n  src/\n    lib/\n      index.ts");
+    expect(result.truncated).toBe(false);
+  });
+
   it("tree enforces depth cap, entry cap, and excludes secrets and ignored directories", async () => {
     const ws = await makeWorkspace();
     await writeWorkspaceFile(ws.root, ".gitignore", "ignored-dir/\n");
@@ -206,9 +256,9 @@ describe("bounded read-only tools", () => {
     });
     expect(batchResult.truncated).toBe(false);
     expect(batchResult.remainingItems).toBe(0);
-    expect(batchResult.items[0]?.content).toBe(["line2", "line3", "line4"].join("\n"));
+    expect(batchResult.items[ZERO]?.content).toBe("L2: line2\nL3: line3\nL4: line4");
     expect(batchResult.items[0]?.totalLines).toBe(5);
-    expect(batchResult.items[1]?.content).toBe(["alpha", "beta"].join("\n"));
+    expect(batchResult.items[ONE]?.content).toBe("L1: alpha\nL2: beta");
 
     const tooManyItems = Array.from({ length: 9 }, () => ({ path: "a.txt" }));
     await expect(executeReadLinesTool(fence, { items: tooManyItems })).rejects.toBeInstanceOf(
@@ -236,7 +286,7 @@ describe("bounded read-only tools", () => {
       ],
     });
     expect(cappedResult.truncated).toBe(true);
-    expect(cappedResult.byteLength).toBeLessThanOrEqual(65536);
+    expect(cappedResult.byteLength).toBeLessThanOrEqual(DEFAULT_RESPONSE_BYTE_BUDGET);
     expect(cappedResult.remainingItems).toBe(1);
 
     const firstOut = cappedResult.items[0];
@@ -245,8 +295,8 @@ describe("bounded read-only tools", () => {
     expect(firstOut?.nextStartLine).toBe((firstOut?.endLine ?? 0) + 1);
     const emittedLines = firstOut?.content.split("\n") ?? [];
     expect(emittedLines.length).toBe((firstOut?.endLine ?? 0) - (firstOut?.startLine ?? 1) + 1);
-    for (const line of emittedLines) {
-      expect(line.length).toBe(255);
+    for (const [index, line] of emittedLines.entries()) {
+      expect(line).toBe(`L${index + ONE}: ${largeFileLines[index]}`);
     }
 
     const continuation = await executeReadLinesTool(fence, {
@@ -254,9 +304,7 @@ describe("bounded read-only tools", () => {
     });
     const secondOut = continuation.items[0];
     expect(secondOut?.startLine).toBe(firstOut?.nextStartLine);
-    expect(secondOut?.content.startsWith(`L${String(firstOut?.nextStartLine).padStart(3, "0")}:`)).toBe(
-      true,
-    );
+    expect(secondOut?.content.startsWith(`L${firstOut?.nextStartLine}: L`)).toBe(true);
   });
 
   it("read_lines reports truncation when endLine is omitted on files exceeding DEFAULT_READ_LINES_LIMIT", async () => {
@@ -348,6 +396,9 @@ describe("bounded read-only tools", () => {
     const ws = await makeWorkspace();
     await writeWorkspaceFile(ws.root, "src/one.ts", "const a = 1;\n");
     await writeWorkspaceFile(ws.root, "src/multi.ts", "line1\nline2\nline3\n");
+    await writeWorkspaceFile(ws.root, "src/bare.txt", "bare");
+    await writeWorkspaceFile(ws.root, "src/win.txt", "a\r\n\r\nb\r\n");
+    await writeWorkspaceFile(ws.root, "src/single.txt", "\n");
     await writeWorkspaceFile(ws.root, "src/empty.txt", "");
     await writeWorkspaceFile(ws.root, "assets/icon.png", Buffer.from([137, 80, 78, 71, 0, 1]));
     await writeWorkspaceFile(ws.root, "src/sniffed-bin.txt", Buffer.from([65, 66, 0, 67, 68]));
@@ -364,6 +415,9 @@ describe("bounded read-only tools", () => {
     expect(statsTree.git).toBeUndefined();
     expect(statsTree.tree).toContain("one.ts (1 line, 13B)");
     expect(statsTree.tree).toContain("multi.ts (3 lines, 18B)");
+    expect(statsTree.tree).toContain("bare.txt (1 line, 4B)");
+    expect(statsTree.tree).toContain("win.txt (3 lines, 8B)");
+    expect(statsTree.tree).toContain("single.txt (1 line, 1B)");
     expect(statsTree.tree).toContain("empty.txt (0 lines, 0B)");
     expect(statsTree.tree).toContain("icon.png (6B)");
     expect(statsTree.tree).not.toContain("icon.png (0 lines");
@@ -646,6 +700,13 @@ describe("bounded read-only tools", () => {
     expect(searchAudit.summary).toContain("maxHits=10");
     expect(searchAudit.summary).not.toContain("TOP_SECRET_QUERY_PATTERN");
 
+    const treeAudit = extractAuditMetadata({
+      jsonrpc: JSON_RPC_VERSION,
+      method: MCP_METHOD_TOOLS_CALL,
+      params: { name: TOOL_TREE, arguments: { glob: "**/*.ts", includeStats: true } },
+    });
+    expect(treeAudit.summary).toBe("subpath=. glob=**/*.ts includeStats=true");
+
     const outlineAudit = extractAuditMetadata({
       jsonrpc: JSON_RPC_VERSION,
       id: 2,
@@ -656,11 +717,12 @@ describe("bounded read-only tools", () => {
           subpath: "src",
           glob: "src/**/*.rs",
           maxFiles: 15,
+          includeImports: true,
         },
       },
     });
     expect(outlineAudit.toolName).toBe(TOOL_OUTLINE);
-    expect(outlineAudit.summary).toBe("subpath=src glob=src/**/*.rs maxFiles=15");
+    expect(outlineAudit.summary).toBe("subpath=src glob=src/**/*.rs maxFiles=15 includeImports=true");
   });
 
   it("read_lines caches same-file validation and reads across multiple slices in a single batch and enforces byte budgets", async () => {
@@ -678,6 +740,7 @@ describe("bounded read-only tools", () => {
 
     try {
       const multiSlice = await executeReadLinesTool(fence, {
+        lineNumbers: false,
         items: [
           { path: "src/multi.ts", startLine: 1, endLine: 3 },
           { path: "src/multi.ts", startLine: 120, endLine: 122 },
@@ -958,6 +1021,7 @@ describe("bounded read-only tools", () => {
     expect(clippedItem?.lineTruncated).toBe(true);
     expect(clippedItem?.oversizedLines).toEqual([TWO]);
     expect(clippedItem?.nextStartLine).toBe(THREE);
+    expect(clippedItem?.content.startsWith(`L2: ${EMOJI_CHUNK}`)).toBe(true);
     expect(clippedItem?.content.endsWith(LINE_TRUNCATION_MARKER)).toBe(true);
     expect(() =>
       new TextDecoder(UTF8_DECODER_LABEL, { fatal: true }).decode(
@@ -969,7 +1033,7 @@ describe("bounded read-only tools", () => {
       items: [{ path: "with-giant-middle.txt", startLine: clippedItem?.nextStartLine, endLine: THREE }],
     });
     expect(followUp.truncated).toBe(false);
-    expect(followUp.items[ZERO]?.content).toBe("footer-line");
+    expect(followUp.items[ZERO]?.content).toBe("L3: footer-line");
     expect(followUp.items[ZERO]?.lineTruncated).toBeUndefined();
 
     const singleLineRead = await executeReadLinesTool(fence, {
@@ -985,7 +1049,7 @@ describe("bounded read-only tools", () => {
     expect(singleItem?.lineTruncated).toBe(true);
     expect(singleItem?.oversizedLines).toEqual([ONE]);
     expect(singleItem?.nextStartLine).toBeUndefined();
-    expect(singleItem?.content.startsWith('const bundle="')).toBe(true);
+    expect(singleItem?.content.startsWith('L1: const bundle="')).toBe(true);
     expect(singleItem?.content.endsWith(LINE_TRUNCATION_MARKER)).toBe(true);
   });
 

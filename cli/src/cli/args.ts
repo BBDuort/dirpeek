@@ -3,6 +3,7 @@ import {
   COMMAND_HELP,
   COMMAND_INIT,
   COMMAND_PERMA,
+  COMMAND_SERVE,
   COMMAND_SETUP,
   COMMAND_TEMP,
   COMMAND_URL,
@@ -28,6 +29,7 @@ import {
   SUBCOMMAND_UPDATE,
 } from "./constants.js";
 import { CliUsageError } from "./errors.js";
+import { parseServeArgs } from "./serveArgs.js";
 import type { ParsedCliCommand } from "./types.js";
 
 function parseInitArgs(args: readonly string[]): ParsedCliCommand {
@@ -375,6 +377,10 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliCommand {
     return parseTempArgs(argv.slice(ONE));
   }
 
+  if (first === COMMAND_SERVE) {
+    return parseServeArgs(argv.slice(ONE));
+  }
+
   if (first === COMMAND_URL) {
     return parseUrlArgs(argv.slice(ONE));
   }
@@ -386,6 +392,6 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliCommand {
   }
 
   throw new CliUsageError(
-    `Unknown command "${first}". To share a folder, run "dirpeek temp [directory]" (one-time link) or "dirpeek perma [directory]" (permanent Cloudflare relay).`,
+    `Unknown command "${first}". To share a folder, run "dirpeek temp [directory]" (one-time link), "dirpeek perma [directory]" (permanent Cloudflare relay), or "dirpeek serve [directory]" (loopback HTTP).`,
   );
 }

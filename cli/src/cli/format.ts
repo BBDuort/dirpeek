@@ -31,6 +31,7 @@ import {
   MASKED_SECRET_DISPLAY,
   TERMINAL_CONTROL_PATTERN,
 } from "./constants.js";
+import { SERVE_MENU_LINE, SERVE_QUICK_START, SERVE_USAGE } from "./serveConstants.js";
 
 function sanitizeSingleLine(value: string): string {
   return value
@@ -67,6 +68,7 @@ export function formatCommandMenuText(): string {
     "Commands:",
     "  dirpeek temp [directory]       Share a folder with an instant one-time link (no account needed)",
     "  dirpeek perma [directory]      Share a folder on your permanent Cloudflare relay (guided first-run setup)",
+    SERVE_MENU_LINE,
     "  dirpeek perma update           Update your deployed Cloudflare relay Worker in-place (keeps sticky URL)",
     "  dirpeek perma rotate [--yes]   Rotate DIRPEEK_SECRET in-place and revoke old MCP URLs",
     "  dirpeek perma reset [--yes]    Delete your remote Cloudflare relay Worker and local config.json",
@@ -79,6 +81,7 @@ export function formatCommandMenuText(): string {
     "Quick start:",
     "  dirpeek temp                   Instant read-only link for the current folder",
     "  dirpeek perma                  Permanent sticky link (hot-swap across folders anytime)",
+    SERVE_QUICK_START,
   ].join(NEWLINE_CHAR);
 }
 
@@ -90,6 +93,7 @@ export function formatHelpText(): string {
     "  dirpeek                        Show the command menu",
     "  dirpeek temp [directory]       Share a folder with an instant one-time link (no account needed)",
     "  dirpeek perma [directory]      Latch a folder to your permanent Cloudflare relay (sets up on first run)",
+    SERVE_MENU_LINE,
     "  dirpeek perma update           Redeploy the Cloudflare relay Worker in-place without changing your secret",
     "  dirpeek perma rotate [--yes]   Rotate DIRPEEK_SECRET in-place and copy your new sticky MCP URL",
     "  dirpeek perma reset [--yes]    Delete remote dirpeek-relay Worker and remove local config.json",
@@ -98,6 +102,8 @@ export function formatHelpText(): string {
     "  dirpeek init [options]         Manually configure relay URL and DIRPEEK_SECRET",
     "  dirpeek --help | -h            Show this help message",
     "  dirpeek --version | -v         Show version",
+    "",
+    SERVE_USAGE,
     "",
     "Environment overrides:",
     "  DIRPEEK_CONFIG                 Override path to config.json",

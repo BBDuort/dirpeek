@@ -36,6 +36,16 @@ export interface TempCommandOptions {
   readonly reveal: boolean;
 }
 
+export interface ServeCommandOptions {
+  readonly kind: "serve";
+  readonly directory?: string;
+  readonly port: number;
+  readonly publicUrl?: string;
+  readonly sticky: boolean;
+  readonly rotate: boolean;
+  readonly reveal: boolean;
+}
+
 export interface PermaCommandOptions {
   readonly kind: "perma";
   readonly directory?: string;
@@ -73,6 +83,7 @@ export type ParsedCliCommand =
   | { readonly kind: "init_help" }
   | { readonly kind: "setup_help" }
   | { readonly kind: "temp_help" }
+  | { readonly kind: "serve_help" }
   | { readonly kind: "perma_help" }
   | { readonly kind: "perma_reset_help" }
   | { readonly kind: "perma_update_help" }
@@ -82,6 +93,7 @@ export type ParsedCliCommand =
   | InitCommandOptions
   | SetupCommandOptions
   | TempCommandOptions
+  | ServeCommandOptions
   | PermaCommandOptions
   | PermaResetCommandOptions
   | PermaUpdateCommandOptions

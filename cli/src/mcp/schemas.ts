@@ -1,5 +1,6 @@
 import {
   ALLOWED_TOOL_NAMES,
+  DEFAULT_LINE_NUMBERS,
   DEFAULT_OUTLINE_MAX_FILES,
   DEFAULT_READ_LINES_LIMIT,
   DEFAULT_RESPONSE_BYTE_BUDGET,
@@ -7,6 +8,7 @@ import {
   DEFAULT_SEARCH_MAX_HITS,
   DEFAULT_TREE_DEPTH,
   DEFAULT_TREE_ENTRIES,
+  MAX_GIT_REF_LENGTH,
   MAX_GLOB_PATTERN_LENGTH,
   MAX_LINES_PER_FILE,
   MAX_OUTLINE_FILES,
@@ -15,6 +17,7 @@ import {
   MAX_SEARCH_CONTEXT_LINES,
   MAX_SEARCH_HITS,
   MAX_SEARCH_PATTERN_LENGTH,
+  MAX_SYMBOL_QUERY_LENGTH,
   MAX_TREE_DEPTH,
   MAX_TREE_ENTRIES,
   TOOL_GIT_DIFF,
@@ -44,20 +47,27 @@ import {
   ONE,
 } from "../constants.js";
 import { InvalidParamsError } from "../errors.js";
-import { validateGitBaseRefSyntax } from "../tools/gitRunner.js";
+import { validateGitDiffRefs } from "../tools/gitRunner.js";
 import { validateGlobPattern } from "../tools/glob.js";
+import { validateSymbolSelector } from "../tools/readSymbols.js";
 
 export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   {
     name: TOOL_TREE,
     description:
-      "Return a deterministic, security-filtered directory tree bounded by depth, entry count, and byte budget.",
+      "Return a bounded, security-filtered tree with direct child counts on folded directories.",
     inputSchema: {
       type: "object",
       properties: {
         subpath: {
           type: "string",
           description: "Optional relative POSIX directory path within the workspace.",
+        },
+        glob: {
+          type: "string",
+          description: "Optional POSIX glob selecting allowed files and their ancestor directories. Patterns with slashes match workspace-relative paths.",
+          minLength: ONE,
+          maxLength: MAX_GLOB_PATTERN_LENGTH,
         },
         depth: {
           type: "integer",
@@ -148,13 +158,18 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   {
     name: TOOL_READ_LINES,
     description:
-      "Read bounded 1-based inclusive line ranges from up to 8 allowed non-binary files in a single batch, returning clipped UTF-8-safe previews with continuation metadata for oversized lines.",
+      "Read 1-based inclusive line ranges or complete outline symbols in one batch. Oversized lines return clipped UTF-8 previews with continuation metadata.",
     inputSchema: {
       type: "object",
       properties: {
+        lineNumbers: {
+          type: "boolean",
+          description: "Prefix each line with its original L<number>: label. Set false for raw text.",
+          default: DEFAULT_LINE_NUMBERS,
+        },
         items: {
           type: "array",
-          description: `Batch of 1 to ${MAX_READ_BATCH_ITEMS} file line-range requests (default ${DEFAULT_READ_LINES_LIMIT} lines, hard cap ${MAX_LINES_PER_FILE} lines per file).`,
+          description: `Batch of up to ${MAX_READ_BATCH_ITEMS} requests. Ranges default to ${DEFAULT_READ_LINES_LIMIT} lines. Each item is capped at ${MAX_LINES_PER_FILE} lines.`,
           minItems: MIN_READ_BATCH_ITEMS,
           maxItems: MAX_READ_BATCH_ITEMS,
           items: {
@@ -165,10 +180,15 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
                 description: "Relative POSIX file path inside the workspace.",
                 minLength: ONE,
               },
+              symbol: {
+                type: "string",
+                description: "Exact name or Parent.name, Parent::name or Parent:name. Omit startLine and endLine.",
+                minLength: ONE,
+                maxLength: MAX_SYMBOL_QUERY_LENGTH,
+              },
               startLine: {
                 type: "integer",
-                description: "1-based inclusive start line.",
-                default: FIRST_LINE_NUMBER,
+                description: "1-based inclusive start line, defaulting to the first line for range reads.",
                 minimum: FIRST_LINE_NUMBER,
               },
               endLine: {
@@ -201,8 +221,15 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
         baseRef: {
           type: "string",
           description:
-            "Optional Git commit, branch, or tag reference to diff against (cannot be combined with staged=true).",
+            "Compare the working tree to a commit, branch or tag. Omit staged=true and commit.",
           minLength: ONE,
+          maxLength: MAX_GIT_REF_LENGTH,
+        },
+        commit: {
+          type: "string",
+          description: "Inspect one commit by ref or hash against its first parent, or the empty tree for a root commit. Omit staged=true and baseRef.",
+          minLength: ONE,
+          maxLength: MAX_GIT_REF_LENGTH,
         },
         statOnly: {
           type: "boolean",
@@ -233,7 +260,7 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   {
     name: TOOL_OUTLINE,
     description:
-      "Extract compact structural code symbols (functions, classes, methods, types, interfaces, structs, enums, traits, impls, namespaces) with 1-based line numbers and zero bodies across supported languages.",
+      "Return compact outline text grouped by file and language, with 1-based line ranges and signatures without bodies.",
     inputSchema: {
       type: "object",
       properties: {
@@ -254,6 +281,11 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
           default: DEFAULT_OUTLINE_MAX_FILES,
           minimum: MIN_OUTLINE_FILES,
           maximum: MAX_OUTLINE_FILES,
+        },
+        includeImports: {
+          type: "boolean",
+          description: "Include a bounded list of distinct import targets for each file.",
+          default: false,
         },
       },
       additionalProperties: false,
@@ -344,6 +376,7 @@ function readOptionalBoundedInteger(
 
 const TREE_KEYS = new Set([
   "subpath",
+  "glob",
   "depth",
   "maxEntries",
   "includeStats",
@@ -358,10 +391,10 @@ const SEARCH_KEYS = new Set([
   "contextLines",
   "maxHits",
 ]);
-const READ_LINES_KEYS = new Set(["items"]);
-const READ_LINES_ITEM_KEYS = new Set(["path", "startLine", "endLine"]);
-const GIT_DIFF_KEYS = new Set(["staged", "baseRef", "statOnly", "paths", "maxBytes"]);
-const OUTLINE_KEYS = new Set(["subpath", "glob", "maxFiles"]);
+const READ_LINES_KEYS = new Set(["items", "lineNumbers"]);
+const READ_LINES_ITEM_KEYS = new Set(["path", "startLine", "endLine", "symbol"]);
+const GIT_DIFF_KEYS = new Set(["staged", "baseRef", "commit", "statOnly", "paths", "maxBytes"]);
+const OUTLINE_KEYS = new Set(["subpath", "glob", "maxFiles", "includeImports"]);
 const ALLOWED_TOOL_NAME_SET: ReadonlySet<string> = new Set(ALLOWED_TOOL_NAMES);
 
 export function assertValidToolName(name: unknown): ToolName {
@@ -380,6 +413,10 @@ export function validateTreeInput(rawArgs: unknown): TreeToolInput {
   }
   assertAllowedKeys(rawArgs, TREE_KEYS, TOOL_TREE);
   const subpath = readOptionalString(rawArgs, "subpath", TOOL_TREE);
+  const glob = readOptionalString(rawArgs, "glob", TOOL_TREE);
+  if (glob !== undefined) {
+    validateGlobPattern(glob);
+  }
   const depth = readOptionalBoundedInteger(
     rawArgs,
     "depth",
@@ -398,6 +435,7 @@ export function validateTreeInput(rawArgs: unknown): TreeToolInput {
   const includeGit = readOptionalBoolean(rawArgs, "includeGit", TOOL_TREE);
   return {
     ...(subpath !== undefined ? { subpath } : {}),
+    ...(glob !== undefined ? { glob } : {}),
     ...(depth !== undefined ? { depth } : {}),
     ...(maxEntries !== undefined ? { maxEntries } : {}),
     ...(includeStats !== undefined ? { includeStats } : {}),
@@ -462,6 +500,7 @@ export function validateReadLinesInput(rawArgs: unknown): ReadLinesToolInput {
     throw new InvalidParamsError("read_lines arguments must be an object");
   }
   assertAllowedKeys(rawArgs, READ_LINES_KEYS, TOOL_READ_LINES);
+  const lineNumbers = readOptionalBoolean(rawArgs, "lineNumbers", TOOL_READ_LINES);
   const rawItems = rawArgs["items"];
   if (!Array.isArray(rawItems)) {
     throw new InvalidParamsError(`"items" in ${TOOL_READ_LINES} must be an array`);
@@ -479,6 +518,7 @@ export function validateReadLinesInput(rawArgs: unknown): ReadLinesToolInput {
     }
     assertAllowedKeys(rawItem, READ_LINES_ITEM_KEYS, context);
     const filePath = readRequiredNonEmptyString(rawItem, "path", context);
+    const symbol = readOptionalString(rawItem, "symbol", context);
     const startLine = readOptionalBoundedInteger(
       rawItem,
       "startLine",
@@ -499,14 +539,17 @@ export function validateReadLinesInput(rawArgs: unknown): ReadLinesToolInput {
         `"endLine" (${endLine}) in ${context} must be >= "startLine" (${effectiveStart})`,
       );
     }
-    return {
+    const item = {
       path: filePath,
+      ...(symbol !== undefined ? { symbol } : {}),
       ...(startLine !== undefined ? { startLine } : {}),
       ...(endLine !== undefined ? { endLine } : {}),
     };
+    validateSymbolSelector(item);
+    return item;
   });
 
-  return { items: validatedItems };
+  return { items: validatedItems, ...(lineNumbers !== undefined ? { lineNumbers } : {}) };
 }
 
 export function validateGitDiffInput(rawArgs: unknown): GitDiffToolInput {
@@ -520,16 +563,10 @@ export function validateGitDiffInput(rawArgs: unknown): GitDiffToolInput {
 
   const staged = readOptionalBoolean(rawArgs, "staged", TOOL_GIT_DIFF);
   const baseRef = readOptionalString(rawArgs, "baseRef", TOOL_GIT_DIFF);
+  const commit = readOptionalString(rawArgs, "commit", TOOL_GIT_DIFF);
   const statOnly = readOptionalBoolean(rawArgs, "statOnly", TOOL_GIT_DIFF);
 
-  if (staged === true && baseRef !== undefined) {
-    throw new InvalidParamsError(
-      `Cannot combine "staged"=true with "baseRef" in ${TOOL_GIT_DIFF}`,
-    );
-  }
-  if (baseRef !== undefined) {
-    validateGitBaseRefSyntax(baseRef);
-  }
+  validateGitDiffRefs({ staged, baseRef, commit });
 
   let paths: string[] | undefined;
   if (rawArgs["paths"] !== undefined) {
@@ -558,6 +595,7 @@ export function validateGitDiffInput(rawArgs: unknown): GitDiffToolInput {
   return {
     ...(staged !== undefined ? { staged } : {}),
     ...(baseRef !== undefined ? { baseRef } : {}),
+    ...(commit !== undefined ? { commit } : {}),
     ...(statOnly !== undefined ? { statOnly } : {}),
     ...(paths !== undefined ? { paths } : {}),
     ...(maxBytes !== undefined ? { maxBytes } : {}),
@@ -574,6 +612,7 @@ export function validateOutlineInput(rawArgs: unknown): OutlineToolInput {
   assertAllowedKeys(rawArgs, OUTLINE_KEYS, TOOL_OUTLINE);
 
   const subpath = readOptionalString(rawArgs, "subpath", TOOL_OUTLINE);
+  const includeImports = readOptionalBoolean(rawArgs, "includeImports", TOOL_OUTLINE);
   const glob = readOptionalString(rawArgs, "glob", TOOL_OUTLINE);
   if (glob !== undefined) {
     validateGlobPattern(glob);
@@ -590,5 +629,6 @@ export function validateOutlineInput(rawArgs: unknown): OutlineToolInput {
     ...(subpath !== undefined ? { subpath } : {}),
     ...(glob !== undefined ? { glob } : {}),
     ...(maxFiles !== undefined ? { maxFiles } : {}),
+    ...(includeImports !== undefined ? { includeImports } : {}),
   };
 }

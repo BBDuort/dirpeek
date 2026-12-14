@@ -4,6 +4,32 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 ## [Unreleased]
 
+## [v0.5.0] - 2026-12-14
+
+### Added
+
+- `outline` adds optional `includeImports` summaries with bounded, deduplicated dependency targets and 1-based declaration ranges across supported languages.
+- `tree` adds POSIX `glob` filtering that preserves matching files and their ancestors, plus direct allowed-child counts on folded directories at the depth limit.
+- `read_lines` adds one-call `symbol` targeting by exact or qualified name, with bounded recovery hints and per-request file and symbol caching. Symbol selectors cannot be combined with line bounds.
+- `git_diff` adds single-commit `commit` inspection against the first parent, or the empty tree for a root commit, with short hash, subject and committer date metadata. It supports literal path filters and `statOnly`, excludes untracked files and rejects combinations with `baseRef` or `staged: true`.
+- Cloudflare-independent `dirpeek serve [directory]` exposes the existing authenticated MCP server on loopback with `--port`, `--public-url`, optional `--sticky` credentials, `--rotate`, masked startup output and live copy/reveal/stop hotkeys. Operators manage any external TLS tunnel or proxy separately.
+
+### Changed
+
+- **Breaking `outline` output shape:** Replaced structured `files[].symbols` output with an `outline` string grouped by file and language, containing compact signatures without bodies and declaration ranges. Consumers must migrate to the text output; the local `extractOutlineSymbols` API remains structured.
+- **Breaking `read_lines` default:** Content lines now include their original `L<n>: ` prefixes, including blank lines and clipped previews. Set batch-level `lineNumbers: false` to retain raw text. Labels and JSON escaping count toward the serialized response budget.
+- `tree` file statistics count newline bytes without decoding the entire file or allocating split-line arrays.
+- Aligned package manifests, lockfile workspace versions and `SERVER_VERSION` to `0.5.0`; updated README, architecture and security documentation for Milestones 7A–7C. Rebuild the CLI and refresh MCP tool discovery. **No Cloudflare relay Worker update is required over v0.4.0.**
+
+### Fixed
+
+- Outline parsing now separates semicolon-free aliases and expression arrows from following bodies, and tracks declaration ranges through default parameter objects, generic constraints, inline return types, C++ initializers, Go anonymous types, Rust const generics and nested Luau blocks without treating literal text as scope boundaries.
+
+### Security
+
+- Symbol reads, filtered trees and historical commit diffs retain the local path, ignore, secret and binary fences and bounded output. Commit refs are validated and resolved before shell-free read-only Git execution; historical patches and stats are cross-checked against fenced paths.
+- `serve` binds only to `127.0.0.1`, uses per-session tokens by default and shares constant-time HTTP authentication with `temp`. Advertised remote URLs require HTTPS. Sticky tokens are stored atomically in a separate `serve.json` with POSIX `0600` permissions; missing, invalid or rotated credentials deny subsequent authenticated requests in already-running sticky servers. All five remote MCP tools remain strictly read-only.
+
 ## [v0.4.0] - 2026-12-14
 
 ### Added

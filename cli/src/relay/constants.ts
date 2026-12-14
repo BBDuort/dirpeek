@@ -20,6 +20,8 @@ export const AUDIT_SUMMARY_SEPARATOR = ", ";
 export const AUDIT_PART_SEPARATOR = " ";
 export const AUDIT_LINE_RANGE_SEPARATOR = "-";
 export const AUDIT_PATH_LINE_SEPARATOR = ":";
+export const AUDIT_PATH_SYMBOL_SEPARATOR = "#";
+export const AUDIT_COMMIT_PREFIX = "commit=";
 export const AUDIT_OPEN_RANGE_SUFFIX = "+";
 
 export const ERROR_MESSAGE_INVALID_RELAY_URL =

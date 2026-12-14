@@ -23,6 +23,8 @@ import { runPermaCommand } from "./permaCommand.js";
 import { runPermaResetCommand } from "./permaResetCommand.js";
 import { runPermaRotateCommand } from "./permaRotateCommand.js";
 import { runPermaUpdateCommand } from "./permaUpdateCommand.js";
+import { runServeCommand } from "./serveCommand.js";
+import { SERVE_HELP_TEXT } from "./serveConstants.js";
 import { runSetupCommand } from "./setupCommand.js";
 import { runTempCommand } from "./tempCommand.js";
 import type { CliIo, CliRunDependencies } from "./types.js";
@@ -80,6 +82,11 @@ export async function runCli(
 
       case "temp_help": {
         writeLine(io.stdout, formatTempHelpText());
+        return CLI_EXIT_OK;
+      }
+
+      case "serve_help": {
+        writeLine(io.stdout, SERVE_HELP_TEXT);
         return CLI_EXIT_OK;
       }
 
@@ -165,6 +172,20 @@ export async function runCli(
           ...(deps.generateSecret !== undefined
             ? { generateSecret: deps.generateSecret }
             : {}),
+        });
+      }
+
+      case "serve": {
+        return await runServeCommand({
+          command,
+          cwd,
+          env,
+          platform,
+          homeDir,
+          io,
+          registerSignalHandlers,
+          copyToClipboard: deps.copyToClipboard,
+          generateSecret: deps.generateSecret,
         });
       }
 

@@ -144,7 +144,7 @@ describe("MCP JSON-RPC dispatcher", () => {
       jsonrpc: JSON_RPC_VERSION,
       id: "outline-1",
       method: "tools/call",
-      params: { name: "outline", arguments: { subpath: "src", glob: "*.ts" } },
+      params: { name: "outline", arguments: { subpath: "src", glob: "*.ts", includeImports: true } },
     })) as JsonRpcSuccessResponse;
     const outlineCall = outlineResp.result as McpToolCallResult;
     expect(outlineCall.isError).toBeUndefined();
@@ -226,6 +226,7 @@ describe("MCP JSON-RPC dispatcher", () => {
     ]);
 
     const treeDef = listResult.tools.find((tool) => tool.name === "tree");
+    expect(treeDef?.inputSchema.properties["glob"]?.type).toBe("string");
     expect(treeDef?.inputSchema.properties["includeStats"]?.type).toBe("boolean");
     expect(treeDef?.inputSchema.properties["includeGit"]?.type).toBe("boolean");
 
@@ -233,13 +234,20 @@ describe("MCP JSON-RPC dispatcher", () => {
     expect(searchDef?.inputSchema.properties["glob"]?.type).toBe("string");
     expect(searchDef?.inputSchema.properties["filesOnly"]?.type).toBe("boolean");
 
+    const readDef = listResult.tools.find((tool) => tool.name === "read_lines");
+    expect(readDef?.inputSchema.properties["lineNumbers"]).toMatchObject({ type: "boolean", default: true });
+    expect(readDef?.inputSchema.properties["items"]?.items).toMatchObject({
+      properties: { symbol: { type: "string" } },
+    });
     const diffDef = listResult.tools.find((tool) => tool.name === "git_diff");
+    expect(diffDef?.inputSchema.properties["commit"]?.type).toBe("string");
     expect(diffDef?.inputSchema.properties["baseRef"]?.type).toBe("string");
     expect(diffDef?.inputSchema.properties["statOnly"]?.type).toBe("boolean");
 
     const outlineDef = listResult.tools.find((tool) => tool.name === "outline");
     expect(outlineDef?.inputSchema.properties["subpath"]?.type).toBe("string");
     expect(outlineDef?.inputSchema.properties["glob"]?.type).toBe("string");
+    expect(outlineDef?.inputSchema.properties["includeImports"]).toMatchObject({ type: "boolean", default: false });
     expect(outlineDef?.inputSchema.properties["maxFiles"]?.type).toBe("integer");
 
     const validTreeResp = (await dispatcher.dispatch({
@@ -248,7 +256,7 @@ describe("MCP JSON-RPC dispatcher", () => {
       method: "tools/call",
       params: {
         name: "tree",
-        arguments: { includeStats: true, includeGit: true },
+        arguments: { glob: "*.ts", includeStats: true, includeGit: true },
       },
     })) as JsonRpcSuccessResponse;
     const validTreeCall = validTreeResp.result as McpToolCallResult;
@@ -259,6 +267,20 @@ describe("MCP JSON-RPC dispatcher", () => {
     };
     expect(parsedTree.tree).toContain("1 line");
     expect(parsedTree.git?.isGitRepository).toBe(true);
+
+    for (const params of [
+      { name: "tree", arguments: { glob: "*.{ts,}" } },
+      { name: "tree", arguments: { glob: true } },
+      { name: "outline", arguments: { includeImports: "yes" } },
+    ]) {
+      const invalid = (await dispatcher.dispatch({
+        jsonrpc: JSON_RPC_VERSION,
+        id: "bad-filter",
+        method: "tools/call",
+        params,
+      })) as JsonRpcErrorResponse;
+      expect(invalid.error.code).toBe(INVALID_PARAMS);
+    }
 
     const unknownTreeParam = (await dispatcher.dispatch({
       jsonrpc: JSON_RPC_VERSION,

@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
 import { promisify } from "node:util";
-import { GIT_DIFF_TIMEOUT_MS, MAX_GIT_REF_LENGTH } from "@dirpeek/shared";
+import { GIT_DIFF_TIMEOUT_MS, MAX_GIT_REF_LENGTH, type GitDiffToolInput } from "@dirpeek/shared";
 import {
   GIT_COMMAND,
   GIT_COMMIT_SUFFIX,
@@ -15,6 +15,7 @@ import {
   GIT_REF_CONTROL_CHAR_PATTERN,
   GIT_REF_OPTION_PREFIX,
   GIT_TRUE_OUTPUT,
+  GIT_VERIFY_COMMIT_ARGS,
   UTF8_ENCODING,
   ZERO,
 } from "../constants.js";
@@ -84,40 +85,56 @@ export async function resolveGitTopLevel(cwd: string): Promise<string | null> {
   }
 }
 
-export function validateGitBaseRefSyntax(baseRef: string): void {
-  if (baseRef.trim().length === ZERO) {
-    throw new InvalidParamsError("baseRef must not be empty or whitespace");
+type RefField = "baseRef" | "commit";
+
+export function validateGitBaseRefSyntax(ref: string, field: RefField = "baseRef"): void {
+  if (typeof ref !== "string" || ref.trim().length === ZERO) {
+    throw new InvalidParamsError(`${field} must not be empty or whitespace`);
   }
-  if (GIT_REF_CONTROL_CHAR_PATTERN.test(baseRef)) {
+  if (GIT_REF_CONTROL_CHAR_PATTERN.test(ref)) {
+    throw new InvalidParamsError(`${field} must not contain control or null characters`);
+  }
+  if (ref.trimStart().startsWith(GIT_REF_OPTION_PREFIX)) {
+    throw new InvalidParamsError(`${field} must not start with '-'`);
+  }
+  if (ref.length > MAX_GIT_REF_LENGTH) {
     throw new InvalidParamsError(
-      "baseRef must not contain control or null characters",
-    );
-  }
-  if (
-    baseRef.startsWith(GIT_REF_OPTION_PREFIX) ||
-    baseRef.trimStart().startsWith(GIT_REF_OPTION_PREFIX)
-  ) {
-    throw new InvalidParamsError("baseRef must not start with '-'");
-  }
-  if (baseRef.length > MAX_GIT_REF_LENGTH) {
-    throw new InvalidParamsError(
-      `baseRef exceeds maximum length of ${MAX_GIT_REF_LENGTH} characters`,
+      `${field} exceeds maximum length of ${MAX_GIT_REF_LENGTH} characters`,
     );
   }
 }
 
-export async function assertGitCommitRefExists(
-  cwd: string,
-  baseRef: string,
-): Promise<void> {
-  try {
-    await runGitCommand(cwd, [
-      "rev-parse",
-      "--verify",
-      "--end-of-options",
-      `${baseRef}${GIT_COMMIT_SUFFIX}`,
-    ]);
-  } catch {
-    throw new ToolExecutionError(`Invalid or unknown Git baseRef: ${baseRef}`);
+export function validateGitDiffRefs({ staged, baseRef, commit }: GitDiffToolInput): void {
+  if (commit !== undefined && (staged || baseRef !== undefined)) {
+    throw new InvalidParamsError('Cannot combine "commit" with "staged"=true or "baseRef" in git_diff');
   }
+  if (staged && baseRef !== undefined) {
+    throw new InvalidParamsError('Cannot combine "staged"=true with "baseRef" in git_diff');
+  }
+  if (baseRef !== undefined) {
+    validateGitBaseRefSyntax(baseRef);
+  }
+  if (commit !== undefined) {
+    validateGitBaseRefSyntax(commit, "commit");
+  }
+}
+
+export async function resolveGitCommitRef(cwd: string, ref: string, field: RefField): Promise<string> {
+  try {
+    const result = await runGitCommand(cwd, [
+      ...GIT_VERIFY_COMMIT_ARGS,
+      `${ref}${GIT_COMMIT_SUFFIX}`,
+    ]);
+    const hash = result.trim();
+    if (/^[a-f0-9]+$/.test(hash)) {
+      return hash;
+    }
+  } catch {
+    throw new ToolExecutionError(`Invalid or unknown Git ${field}: ${ref}`);
+  }
+  throw new ToolExecutionError(`Invalid Git ${field} resolution`);
+}
+
+export async function assertGitCommitRefExists(cwd: string, baseRef: string): Promise<void> {
+  await resolveGitCommitRef(cwd, baseRef, "baseRef");
 }

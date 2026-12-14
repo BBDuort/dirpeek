@@ -19,31 +19,12 @@ import {
   TS_JS_CONTROL_KEYWORDS,
 } from "./constants.js";
 import {
-  countBracesOnLine,
+  type ExtractedHeader,
   extractHeaderBeforeStop,
   normalizeSignature,
 } from "./language.js";
+import { BraceScopes } from "./braceScopes.js";
 import type { StrippedSource } from "./stripper.js";
-
-interface MutableOutlineSymbol {
-  name: string;
-  kind: OutlineSymbolKind;
-  signature: string;
-  line: number;
-  endLine?: number;
-  parent?: string;
-}
-
-interface ContainerEntry {
-  readonly kind: "class" | "namespace";
-  readonly name: string;
-  readonly bodyDepth: number;
-}
-
-interface OpenSymbolEntry {
-  readonly symbol: MutableOutlineSymbol;
-  readonly outerDepth: number;
-}
 
 const FUNCTION_PATTERN =
   /^(?:export\s+(?:default\s+)?)?(?:declare\s+)?(?:async\s+)?function\s*\*?\s*([A-Za-z_$][\w$]*)\b/;
@@ -60,7 +41,7 @@ const JS_IDENTIFIER_START_PATTERN = /[A-Za-z_$]/;
 const JS_IDENTIFIER_CHAR_PATTERN = /[A-Za-z0-9_$]/;
 const WHITESPACE_CHAR_PATTERN = /\s/;
 const CLASS_METHOD_PATTERN =
-  /^(?:(?:public|private|protected|static|readonly|override|abstract|async)\s+)*(?:(?:get|set)\s+)?\*?\s*(#?[A-Za-z_$][\w$]*)\s*(?:<[^>]*>)?\s*\(/;
+  /^(?:(?:public|private|protected|static|readonly|override|abstract|async)\s+)*(?:(?:get|set)\s+)?\*?\s*(#?[A-Za-z_$][\w$]*)\s*(?:<|\()/;
 const CLASS_FIELD_PATTERN =
   /^(?:(?:public|private|protected|static|readonly|override)\s+)*(#?[A-Za-z_$][\w$]*)\b/;
 
@@ -226,7 +207,7 @@ function isDirectAssignedFunctionExpression(codeHeader: string): boolean {
   return DIRECT_ASSIGNED_FUNCTION_PATTERN.test(rhs);
 }
 
-function extractArrowSignature(codeHeader: string, displayHeader: string): string | null {
+function findArrowSignatureEnd(codeHeader: string): number | null {
   const equalsIndex = findAssignmentEqualsIndex(codeHeader);
   if (equalsIndex === NOT_FOUND_INDEX) {
     return null;
@@ -272,7 +253,7 @@ function extractArrowSignature(codeHeader: string, displayHeader: string): strin
     if (arrowIndex === NOT_FOUND_INDEX) {
       return null;
     }
-    return normalizeSignature(displayHeader.slice(ZERO, arrowIndex + ARROW_TOKEN.length));
+    return arrowIndex + ARROW_TOKEN.length;
   }
 
   if (JS_IDENTIFIER_START_PATTERN.test(codeHeader[cursor] ?? "")) {
@@ -285,302 +266,71 @@ function extractArrowSignature(codeHeader: string, displayHeader: string): strin
     }
     cursor = skipWhitespace(codeHeader, cursor);
     if (codeHeader.startsWith(ARROW_TOKEN, cursor)) {
-      return normalizeSignature(displayHeader.slice(ZERO, cursor + ARROW_TOKEN.length));
+      return cursor + ARROW_TOKEN.length;
     }
   }
 
   return null;
 }
 
-function getActiveContainer(
-  containers: readonly ContainerEntry[],
-  braceDepth: number,
-): ContainerEntry | undefined {
-  for (let index = containers.length - ONE; index >= ZERO; index -= ONE) {
-    const entry = containers[index];
-    if (entry !== undefined && entry.bodyDepth === braceDepth) {
-      return entry;
-    }
-  }
-  return undefined;
-}
+const DECLARATIONS: readonly [RegExp, OutlineSymbolKind][] = [
+  [FUNCTION_PATTERN, "function"],
+  [CLASS_PATTERN, "class"],
+  [INTERFACE_PATTERN, "interface"],
+  [TYPE_PATTERN, "type"],
+  [ENUM_PATTERN, "enum"],
+  [NAMESPACE_PATTERN, "namespace"],
+  [VAR_DECL_PATTERN, "function"],
+];
+
+const MEMBERS: readonly [RegExp, OutlineSymbolKind][] = [
+  [CLASS_METHOD_PATTERN, "method"],
+  [CLASS_FIELD_PATTERN, "method"],
+];
 
 export function extractTsJsSymbols(stripped: StrippedSource): OutlineSymbol[] {
   const { codeLines, noCommentLines } = stripped;
-  const symbols: MutableOutlineSymbol[] = [];
-  const containers: ContainerEntry[] = [];
-  const openSymbols: OpenSymbolEntry[] = [];
-  let pendingSymbol: OpenSymbolEntry | null = null;
-  let pendingContainer: { readonly kind: "class" | "namespace"; readonly name: string; readonly outerDepth: number } | null = null;
-  let braceDepth = ZERO;
+  const symbols: OutlineSymbol[] = [];
+  const scopes = new BraceScopes(codeLines);
 
   for (let lineIdx = ZERO; lineIdx < codeLines.length; lineIdx += ONE) {
-    const codeLine = codeLines[lineIdx] ?? "";
-    const trimmedCode = codeLine.trim();
-    const depthBeforeLine = braceDepth;
-    const activeContainer = getActiveContainer(containers, depthBeforeLine);
-    const isTopLevelOrNamespace =
-      depthBeforeLine === ZERO || activeContainer?.kind === "namespace";
-    const isClassBody = activeContainer?.kind === "class";
+    const code = codeLines[lineIdx]?.trim() ?? "";
+    const container = scopes.container;
+    const patterns = scopes.topLevel || container?.kind === "namespace"
+      ? DECLARATIONS
+      : container?.kind === "class" ? MEMBERS : [];
 
-    let matchedSymbol: MutableOutlineSymbol | null = null;
-    let matchedContainerKind: "class" | "namespace" | null = null;
-    let matchedBlockCapable = false;
-
-    if (trimmedCode.length > ZERO && isTopLevelOrNamespace) {
-      const parentName =
-        activeContainer?.kind === "namespace" ? activeContainer.name : undefined;
-
-      const fnMatch = FUNCTION_PATTERN.exec(trimmedCode);
-      const classMatch = fnMatch === null ? CLASS_PATTERN.exec(trimmedCode) : null;
-      const ifaceMatch =
-        fnMatch === null && classMatch === null ? INTERFACE_PATTERN.exec(trimmedCode) : null;
-      const typeMatch =
-        fnMatch === null && classMatch === null && ifaceMatch === null
-          ? TYPE_PATTERN.exec(trimmedCode)
-          : null;
-      const enumMatch =
-        fnMatch === null && classMatch === null && ifaceMatch === null && typeMatch === null
-          ? ENUM_PATTERN.exec(trimmedCode)
-          : null;
-      const nsMatch =
-        fnMatch === null &&
-        classMatch === null &&
-        ifaceMatch === null &&
-        typeMatch === null &&
-        enumMatch === null
-          ? NAMESPACE_PATTERN.exec(trimmedCode)
-          : null;
-      const varMatch =
-        fnMatch === null &&
-        classMatch === null &&
-        ifaceMatch === null &&
-        typeMatch === null &&
-        enumMatch === null &&
-        nsMatch === null
-          ? VAR_DECL_PATTERN.exec(trimmedCode)
-          : null;
-
-      if (fnMatch?.[ONE] !== undefined) {
-        const header = extractHeaderBeforeStop(
-          codeLines,
-          noCommentLines,
-          lineIdx,
-          `${CHAR_OPEN_BRACE}${CHAR_SEMICOLON}`,
-        );
-        matchedSymbol = {
-          name: fnMatch[ONE],
-          kind: "function",
-          signature: normalizeSignature(header.displayHeader),
-          line: lineIdx + FIRST_LINE_NUMBER,
-          ...(parentName !== undefined ? { parent: parentName } : {}),
-        };
-        matchedBlockCapable = header.stopChar === CHAR_OPEN_BRACE;
-      } else if (classMatch?.[ONE] !== undefined) {
-        const header = extractHeaderBeforeStop(
-          codeLines,
-          noCommentLines,
-          lineIdx,
-          `${CHAR_OPEN_BRACE}${CHAR_SEMICOLON}`,
-        );
-        matchedSymbol = {
-          name: classMatch[ONE],
-          kind: "class",
-          signature: normalizeSignature(header.displayHeader),
-          line: lineIdx + FIRST_LINE_NUMBER,
-          ...(parentName !== undefined ? { parent: parentName } : {}),
-        };
-        matchedContainerKind = "class";
-        matchedBlockCapable = header.stopChar === CHAR_OPEN_BRACE;
-      } else if (ifaceMatch?.[ONE] !== undefined) {
-        const header = extractHeaderBeforeStop(
-          codeLines,
-          noCommentLines,
-          lineIdx,
-          `${CHAR_OPEN_BRACE}${CHAR_SEMICOLON}`,
-        );
-        matchedSymbol = {
-          name: ifaceMatch[ONE],
-          kind: "interface",
-          signature: normalizeSignature(header.displayHeader),
-          line: lineIdx + FIRST_LINE_NUMBER,
-          ...(parentName !== undefined ? { parent: parentName } : {}),
-        };
-        matchedBlockCapable = header.stopChar === CHAR_OPEN_BRACE;
-      } else if (typeMatch?.[ONE] !== undefined) {
-        const header = extractHeaderBeforeStop(
-          codeLines,
-          noCommentLines,
-          lineIdx,
-          `${CHAR_OPEN_BRACE}${CHAR_SEMICOLON}`,
-        );
-        matchedSymbol = {
-          name: typeMatch[ONE],
-          kind: "type",
-          signature: normalizeSignature(header.displayHeader),
-          line: lineIdx + FIRST_LINE_NUMBER,
-          ...(parentName !== undefined ? { parent: parentName } : {}),
-        };
-        matchedBlockCapable = header.stopChar === CHAR_OPEN_BRACE;
-      } else if (enumMatch?.[ONE] !== undefined) {
-        const header = extractHeaderBeforeStop(
-          codeLines,
-          noCommentLines,
-          lineIdx,
-          `${CHAR_OPEN_BRACE}${CHAR_SEMICOLON}`,
-        );
-        matchedSymbol = {
-          name: enumMatch[ONE],
-          kind: "enum",
-          signature: normalizeSignature(header.displayHeader),
-          line: lineIdx + FIRST_LINE_NUMBER,
-          ...(parentName !== undefined ? { parent: parentName } : {}),
-        };
-        matchedBlockCapable = header.stopChar === CHAR_OPEN_BRACE;
-      } else if (nsMatch?.[ONE] !== undefined) {
-        const header = extractHeaderBeforeStop(
-          codeLines,
-          noCommentLines,
-          lineIdx,
-          `${CHAR_OPEN_BRACE}${CHAR_SEMICOLON}`,
-        );
-        matchedSymbol = {
-          name: nsMatch[ONE],
-          kind: "namespace",
-          signature: normalizeSignature(header.displayHeader),
-          line: lineIdx + FIRST_LINE_NUMBER,
-          ...(parentName !== undefined ? { parent: parentName } : {}),
-        };
-        matchedContainerKind = "namespace";
-        matchedBlockCapable = header.stopChar === CHAR_OPEN_BRACE;
-      } else if (varMatch?.[ONE] !== undefined) {
-        const header = extractHeaderBeforeStop(
-          codeLines,
-          noCommentLines,
-          lineIdx,
-          `${CHAR_OPEN_BRACE}${CHAR_SEMICOLON}`,
-        );
-        const arrowSig = extractArrowSignature(header.codeHeader, header.displayHeader);
-        if (arrowSig !== null) {
-          matchedSymbol = {
-            name: varMatch[ONE],
-            kind: "function",
-            signature: arrowSig,
-            line: lineIdx + FIRST_LINE_NUMBER,
-            ...(parentName !== undefined ? { parent: parentName } : {}),
-          };
-          matchedBlockCapable = header.stopChar === CHAR_OPEN_BRACE;
-        } else if (isDirectAssignedFunctionExpression(header.codeHeader)) {
-          matchedSymbol = {
-            name: varMatch[ONE],
-            kind: "function",
-            signature: normalizeSignature(header.displayHeader),
-            line: lineIdx + FIRST_LINE_NUMBER,
-            ...(parentName !== undefined ? { parent: parentName } : {}),
-          };
-          matchedBlockCapable = header.stopChar === CHAR_OPEN_BRACE;
-        }
+    let symbol: OutlineSymbol | null = null;
+    let header: ExtractedHeader | undefined;
+    for (const [pattern, kind] of patterns) {
+      const name = pattern.exec(code)?.[ONE];
+      if (!name || (kind === "method" && TS_JS_CONTROL_KEYWORDS.has(name))) {
+        continue;
       }
-    } else if (trimmedCode.length > ZERO && isClassBody && activeContainer !== undefined) {
-      const methodMatch = CLASS_METHOD_PATTERN.exec(trimmedCode);
-      if (methodMatch?.[ONE] !== undefined && !TS_JS_CONTROL_KEYWORDS.has(methodMatch[ONE])) {
-        const header = extractHeaderBeforeStop(
-          codeLines,
-          noCommentLines,
-          lineIdx,
-          `${CHAR_OPEN_BRACE}${CHAR_SEMICOLON}`,
-        );
-        matchedSymbol = {
-          name: methodMatch[ONE],
-          kind: "method",
-          signature: normalizeSignature(header.displayHeader),
-          line: lineIdx + FIRST_LINE_NUMBER,
-          parent: activeContainer.name,
-        };
-        matchedBlockCapable = header.stopChar === CHAR_OPEN_BRACE;
-      } else {
-        const fieldMatch = CLASS_FIELD_PATTERN.exec(trimmedCode);
-        if (fieldMatch?.[ONE] !== undefined && !TS_JS_CONTROL_KEYWORDS.has(fieldMatch[ONE])) {
-          const header = extractHeaderBeforeStop(
-            codeLines,
-            noCommentLines,
-            lineIdx,
-            `${CHAR_OPEN_BRACE}${CHAR_SEMICOLON}`,
-          );
-          const arrowSig = extractArrowSignature(header.codeHeader, header.displayHeader);
-          if (arrowSig !== null) {
-            matchedSymbol = {
-              name: fieldMatch[ONE],
-              kind: "method",
-              signature: arrowSig,
-              line: lineIdx + FIRST_LINE_NUMBER,
-              parent: activeContainer.name,
-            };
-            matchedBlockCapable = header.stopChar === CHAR_OPEN_BRACE;
+      header = extractHeaderBeforeStop(codeLines, noCommentLines, lineIdx, "ts");
+      let signature = normalizeSignature(header.displayHeader);
+      if (pattern === VAR_DECL_PATTERN || pattern === CLASS_FIELD_PATTERN) {
+        const arrowEnd = findArrowSignatureEnd(header.codeHeader);
+        if (arrowEnd !== null) {
+          signature = normalizeSignature(header.displayHeader.slice(ZERO, arrowEnd));
+          if (header.displayHeader.slice(arrowEnd).trim()) {
+            header = undefined;
           }
+        } else if (!isDirectAssignedFunctionExpression(header.codeHeader)) {
+          break;
         }
       }
+      symbol = {
+        name,
+        kind,
+        signature,
+        line: lineIdx + FIRST_LINE_NUMBER,
+        ...(container ? { parent: container.name } : {}),
+      };
+      symbols.push(symbol);
+      break;
     }
-
-    if (matchedSymbol !== null) {
-      symbols.push(matchedSymbol);
-      if (matchedBlockCapable) {
-        pendingSymbol = { symbol: matchedSymbol, outerDepth: depthBeforeLine };
-      }
-      if (matchedContainerKind !== null && matchedBlockCapable) {
-        pendingContainer = {
-          kind: matchedContainerKind,
-          name: matchedSymbol.name,
-          outerDepth: depthBeforeLine,
-        };
-      }
-    }
-
-    const { opens, closes } = countBracesOnLine(codeLine);
-    if (opens > ZERO) {
-      if (pendingSymbol !== null && depthBeforeLine <= pendingSymbol.outerDepth) {
-        if (depthBeforeLine + opens - closes <= pendingSymbol.outerDepth) {
-          pendingSymbol.symbol.endLine = lineIdx + FIRST_LINE_NUMBER;
-        } else {
-          openSymbols.push(pendingSymbol);
-        }
-        pendingSymbol = null;
-      }
-      if (pendingContainer !== null && depthBeforeLine <= pendingContainer.outerDepth) {
-        if (depthBeforeLine + opens - closes > pendingContainer.outerDepth) {
-          containers.push({
-            kind: pendingContainer.kind,
-            name: pendingContainer.name,
-            bodyDepth: pendingContainer.outerDepth + ONE,
-          });
-        }
-        pendingContainer = null;
-      }
-    } else if (trimmedCode.includes(CHAR_SEMICOLON)) {
-      pendingSymbol = null;
-      pendingContainer = null;
-    }
-
-    braceDepth = Math.max(ZERO, braceDepth + opens - closes);
-
-    while (openSymbols.length > ZERO) {
-      const top = openSymbols[openSymbols.length - ONE];
-      if (top !== undefined && braceDepth <= top.outerDepth) {
-        top.symbol.endLine = lineIdx + FIRST_LINE_NUMBER;
-        openSymbols.pop();
-      } else {
-        break;
-      }
-    }
-
-    while (containers.length > ZERO) {
-      const top = containers[containers.length - ONE];
-      if (top !== undefined && braceDepth < top.bodyDepth) {
-        containers.pop();
-      } else {
-        break;
-      }
-    }
+    lineIdx = scopes.advance(lineIdx, symbol, header);
   }
 
   return symbols;

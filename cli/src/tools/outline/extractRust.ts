@@ -1,38 +1,18 @@
-import type { OutlineSymbol, OutlineSymbolKind } from "@dirpeek/shared";
+import type { OutlineSymbol } from "@dirpeek/shared";
 import { FIRST_LINE_NUMBER, ONE, ZERO } from "../../constants.js";
 import {
   CHAR_GREATER_THAN,
   CHAR_LESS_THAN,
   CHAR_OPEN_BRACE,
-  CHAR_SEMICOLON,
   CHAR_SPACE,
 } from "./constants.js";
 import {
-  countBracesOnLine,
+  type ExtractedHeader,
   extractHeaderBeforeStop,
   normalizeSignature,
 } from "./language.js";
+import { BraceScopes } from "./braceScopes.js";
 import type { StrippedSource } from "./stripper.js";
-
-interface MutableOutlineSymbol {
-  name: string;
-  kind: OutlineSymbolKind;
-  signature: string;
-  line: number;
-  endLine?: number;
-  parent?: string;
-}
-
-interface RustContainer {
-  readonly kind: "impl" | "trait" | "namespace";
-  readonly parentName: string;
-  readonly bodyDepth: number;
-}
-
-interface OpenSymbolEntry {
-  readonly symbol: MutableOutlineSymbol;
-  readonly outerDepth: number;
-}
 
 const RUST_FN_PATTERN =
   /^(?:pub(?:\s*\([^)]*\))?\s+)?(?:(?:default|const|async|unsafe)\s+)*(?:extern\s+(?:"[^"]*"\s+)?)?fn\s+([A-Za-z_]\w*)\b/;
@@ -115,56 +95,29 @@ function parseRustImplHeader(codeHeader: string): {
   };
 }
 
-function getActiveContainer(
-  containers: readonly RustContainer[],
-  braceDepth: number,
-): RustContainer | undefined {
-  for (let index = containers.length - ONE; index >= ZERO; index -= ONE) {
-    const entry = containers[index];
-    if (entry !== undefined && entry.bodyDepth === braceDepth) {
-      return entry;
-    }
-  }
-  return undefined;
-}
-
 export function extractRustSymbols(stripped: StrippedSource): OutlineSymbol[] {
   const { codeLines, noCommentLines } = stripped;
-  const symbols: MutableOutlineSymbol[] = [];
-  const containers: RustContainer[] = [];
-  const openSymbols: OpenSymbolEntry[] = [];
-  let pendingSymbol: OpenSymbolEntry | null = null;
-  let pendingContainer: {
-    readonly kind: "impl" | "trait" | "namespace";
-    readonly parentName: string;
-    readonly outerDepth: number;
-  } | null = null;
-  let braceDepth = ZERO;
+  const symbols: OutlineSymbol[] = [];
+  const scopes = new BraceScopes(codeLines);
 
   for (let lineIdx = ZERO; lineIdx < codeLines.length; lineIdx += ONE) {
     const codeLine = codeLines[lineIdx] ?? "";
     const trimmedCode = codeLine.trim();
-    const depthBeforeLine = braceDepth;
-    const activeContainer = getActiveContainer(containers, depthBeforeLine);
+    const activeContainer = scopes.container;
     const isTopLevelOrMod =
-      depthBeforeLine === ZERO || activeContainer?.kind === "namespace";
+      scopes.topLevel || activeContainer?.kind === "namespace";
     const isMethodContainer =
       activeContainer?.kind === "impl" || activeContainer?.kind === "trait";
 
-    let matchedSymbol: MutableOutlineSymbol | null = null;
-    let matchedContainer: { readonly kind: "impl" | "trait" | "namespace"; readonly parentName: string } | null = null;
-    let matchedBlockCapable = false;
+    let matchedSymbol: OutlineSymbol | null = null;
+    let header: ExtractedHeader | undefined;
+    let methodParent: string | undefined;
 
     if (trimmedCode.length > ZERO) {
       const fnMatch = RUST_FN_PATTERN.exec(trimmedCode);
       if (fnMatch?.[ONE] !== undefined && (isTopLevelOrMod || isMethodContainer)) {
-        const header = extractHeaderBeforeStop(
-          codeLines,
-          noCommentLines,
-          lineIdx,
-          `${CHAR_OPEN_BRACE}${CHAR_SEMICOLON}`,
-        );
-        const parentName = activeContainer?.parentName;
+        header = extractHeaderBeforeStop(codeLines, noCommentLines, lineIdx);
+        const parentName = activeContainer?.name;
         matchedSymbol = {
           name: fnMatch[ONE],
           kind: isMethodContainer ? "method" : "function",
@@ -172,10 +125,9 @@ export function extractRustSymbols(stripped: StrippedSource): OutlineSymbol[] {
           line: lineIdx + FIRST_LINE_NUMBER,
           ...(parentName !== undefined ? { parent: parentName } : {}),
         };
-        matchedBlockCapable = header.stopChar === CHAR_OPEN_BRACE;
       } else if (isTopLevelOrMod) {
         const parentName =
-          activeContainer?.kind === "namespace" ? activeContainer.parentName : undefined;
+          activeContainer?.kind === "namespace" ? activeContainer.name : undefined;
         const structMatch = RUST_STRUCT_PATTERN.exec(trimmedCode);
         const enumMatch = structMatch === null ? RUST_ENUM_PATTERN.exec(trimmedCode) : null;
         const traitMatch =
@@ -201,12 +153,7 @@ export function extractRustSymbols(stripped: StrippedSource): OutlineSymbol[] {
             : null;
 
         if (structMatch?.[ONE] !== undefined) {
-          const header = extractHeaderBeforeStop(
-            codeLines,
-            noCommentLines,
-            lineIdx,
-            `${CHAR_OPEN_BRACE}${CHAR_SEMICOLON}`,
-          );
+          header = extractHeaderBeforeStop(codeLines, noCommentLines, lineIdx);
           matchedSymbol = {
             name: structMatch[ONE],
             kind: "struct",
@@ -214,14 +161,8 @@ export function extractRustSymbols(stripped: StrippedSource): OutlineSymbol[] {
             line: lineIdx + FIRST_LINE_NUMBER,
             ...(parentName !== undefined ? { parent: parentName } : {}),
           };
-          matchedBlockCapable = header.stopChar === CHAR_OPEN_BRACE;
         } else if (enumMatch?.[ONE] !== undefined) {
-          const header = extractHeaderBeforeStop(
-            codeLines,
-            noCommentLines,
-            lineIdx,
-            `${CHAR_OPEN_BRACE}${CHAR_SEMICOLON}`,
-          );
+          header = extractHeaderBeforeStop(codeLines, noCommentLines, lineIdx);
           matchedSymbol = {
             name: enumMatch[ONE],
             kind: "enum",
@@ -229,14 +170,8 @@ export function extractRustSymbols(stripped: StrippedSource): OutlineSymbol[] {
             line: lineIdx + FIRST_LINE_NUMBER,
             ...(parentName !== undefined ? { parent: parentName } : {}),
           };
-          matchedBlockCapable = header.stopChar === CHAR_OPEN_BRACE;
         } else if (traitMatch?.[ONE] !== undefined) {
-          const header = extractHeaderBeforeStop(
-            codeLines,
-            noCommentLines,
-            lineIdx,
-            `${CHAR_OPEN_BRACE}${CHAR_SEMICOLON}`,
-          );
+          header = extractHeaderBeforeStop(codeLines, noCommentLines, lineIdx);
           matchedSymbol = {
             name: traitMatch[ONE],
             kind: "trait",
@@ -244,15 +179,8 @@ export function extractRustSymbols(stripped: StrippedSource): OutlineSymbol[] {
             line: lineIdx + FIRST_LINE_NUMBER,
             ...(parentName !== undefined ? { parent: parentName } : {}),
           };
-          matchedContainer = { kind: "trait", parentName: traitMatch[ONE] };
-          matchedBlockCapable = header.stopChar === CHAR_OPEN_BRACE;
         } else if (typeMatch?.[ONE] !== undefined) {
-          const header = extractHeaderBeforeStop(
-            codeLines,
-            noCommentLines,
-            lineIdx,
-            `${CHAR_OPEN_BRACE}${CHAR_SEMICOLON}`,
-          );
+          header = extractHeaderBeforeStop(codeLines, noCommentLines, lineIdx);
           matchedSymbol = {
             name: typeMatch[ONE],
             kind: "type",
@@ -261,12 +189,7 @@ export function extractRustSymbols(stripped: StrippedSource): OutlineSymbol[] {
             ...(parentName !== undefined ? { parent: parentName } : {}),
           };
         } else if (modMatch?.[ONE] !== undefined) {
-          const header = extractHeaderBeforeStop(
-            codeLines,
-            noCommentLines,
-            lineIdx,
-            `${CHAR_OPEN_BRACE}${CHAR_SEMICOLON}`,
-          );
+          header = extractHeaderBeforeStop(codeLines, noCommentLines, lineIdx);
           if (header.stopChar === CHAR_OPEN_BRACE) {
             matchedSymbol = {
               name: modMatch[ONE],
@@ -275,16 +198,9 @@ export function extractRustSymbols(stripped: StrippedSource): OutlineSymbol[] {
               line: lineIdx + FIRST_LINE_NUMBER,
               ...(parentName !== undefined ? { parent: parentName } : {}),
             };
-            matchedContainer = { kind: "namespace", parentName: modMatch[ONE] };
-            matchedBlockCapable = true;
           }
         } else if (implMatch !== null) {
-          const header = extractHeaderBeforeStop(
-            codeLines,
-            noCommentLines,
-            lineIdx,
-            `${CHAR_OPEN_BRACE}${CHAR_SEMICOLON}`,
-          );
+          header = extractHeaderBeforeStop(codeLines, noCommentLines, lineIdx);
           const parsedImpl = parseRustImplHeader(header.codeHeader);
           if (parsedImpl.implName.length > ZERO) {
             matchedSymbol = {
@@ -294,8 +210,7 @@ export function extractRustSymbols(stripped: StrippedSource): OutlineSymbol[] {
               line: lineIdx + FIRST_LINE_NUMBER,
               ...(parentName !== undefined ? { parent: parentName } : {}),
             };
-            matchedContainer = { kind: "impl", parentName: parsedImpl.methodParent };
-            matchedBlockCapable = header.stopChar === CHAR_OPEN_BRACE;
+            methodParent = parsedImpl.methodParent;
           }
         }
       }
@@ -303,63 +218,8 @@ export function extractRustSymbols(stripped: StrippedSource): OutlineSymbol[] {
 
     if (matchedSymbol !== null) {
       symbols.push(matchedSymbol);
-      if (matchedBlockCapable) {
-        pendingSymbol = { symbol: matchedSymbol, outerDepth: depthBeforeLine };
-      }
-      if (matchedContainer !== null && matchedBlockCapable) {
-        pendingContainer = {
-          kind: matchedContainer.kind,
-          parentName: matchedContainer.parentName,
-          outerDepth: depthBeforeLine,
-        };
-      }
     }
-
-    const { opens, closes } = countBracesOnLine(codeLine);
-    if (opens > ZERO) {
-      if (pendingSymbol !== null && depthBeforeLine <= pendingSymbol.outerDepth) {
-        if (depthBeforeLine + opens - closes <= pendingSymbol.outerDepth) {
-          pendingSymbol.symbol.endLine = lineIdx + FIRST_LINE_NUMBER;
-        } else {
-          openSymbols.push(pendingSymbol);
-        }
-        pendingSymbol = null;
-      }
-      if (pendingContainer !== null && depthBeforeLine <= pendingContainer.outerDepth) {
-        if (depthBeforeLine + opens - closes > pendingContainer.outerDepth) {
-          containers.push({
-            kind: pendingContainer.kind,
-            parentName: pendingContainer.parentName,
-            bodyDepth: pendingContainer.outerDepth + ONE,
-          });
-        }
-        pendingContainer = null;
-      }
-    } else if (trimmedCode.includes(CHAR_SEMICOLON)) {
-      pendingSymbol = null;
-      pendingContainer = null;
-    }
-
-    braceDepth = Math.max(ZERO, braceDepth + opens - closes);
-
-    while (openSymbols.length > ZERO) {
-      const top = openSymbols[openSymbols.length - ONE];
-      if (top !== undefined && braceDepth <= top.outerDepth) {
-        top.symbol.endLine = lineIdx + FIRST_LINE_NUMBER;
-        openSymbols.pop();
-      } else {
-        break;
-      }
-    }
-
-    while (containers.length > ZERO) {
-      const top = containers[containers.length - ONE];
-      if (top !== undefined && braceDepth < top.bodyDepth) {
-        containers.pop();
-      } else {
-        break;
-      }
-    }
+    lineIdx = scopes.advance(lineIdx, matchedSymbol, header, methodParent);
   }
 
   return symbols;

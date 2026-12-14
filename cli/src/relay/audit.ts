@@ -1,5 +1,7 @@
 import {
   ALLOWED_TOOL_NAMES,
+  MAX_GIT_REF_LENGTH,
+  MAX_SYMBOL_QUERY_LENGTH,
   MCP_METHOD_TOOLS_CALL,
   TOOL_GIT_DIFF,
   TOOL_OUTLINE,
@@ -10,12 +12,14 @@ import {
   type JsonRpcResponse,
   type ToolName,
 } from "@dirpeek/shared";
-import { ROOT_RELATIVE_PATH, ZERO } from "../constants.js";
+import { QUERY_CONTROL_CHAR_PATTERN, ROOT_RELATIVE_PATH, ZERO } from "../constants.js";
 import {
+  AUDIT_COMMIT_PREFIX,
   AUDIT_LINE_RANGE_SEPARATOR,
   AUDIT_OPEN_RANGE_SUFFIX,
   AUDIT_PART_SEPARATOR,
   AUDIT_PATH_LINE_SEPARATOR,
+  AUDIT_PATH_SYMBOL_SEPARATOR,
   AUDIT_SUMMARY_MAX_ITEMS,
   AUDIT_SUMMARY_SEPARATOR,
 } from "./constants.js";
@@ -39,13 +43,22 @@ function summarizeStringList(values: readonly string[]): string {
   return remaining > ZERO ? `${joined}${AUDIT_SUMMARY_SEPARATOR}+${remaining}` : joined;
 }
 
+function isSafeSelector(value: unknown, maxLength: number): value is string {
+  return typeof value === "string" && value.length <= maxLength &&
+    value.trim().length > ZERO && !QUERY_CONTROL_CHAR_PATTERN.test(value);
+}
+
 function formatReadLinesItem(rawItem: unknown): string | null {
   if (!isPlainRecord(rawItem)) {
     return null;
   }
   const filePath = rawItem["path"];
-  if (typeof filePath !== "string" || filePath.length === ZERO) {
+  if (typeof filePath !== "string" || filePath.length === ZERO || QUERY_CONTROL_CHAR_PATTERN.test(filePath)) {
     return null;
+  }
+  const symbol = rawItem["symbol"];
+  if (isSafeSelector(symbol, MAX_SYMBOL_QUERY_LENGTH)) {
+    return `${filePath}${AUDIT_PATH_SYMBOL_SEPARATOR}${symbol}`;
   }
   const startLine = rawItem["startLine"];
   const endLine = rawItem["endLine"];
@@ -76,6 +89,9 @@ function summarizeToolArguments(
           ? args["subpath"]
           : ROOT_RELATIVE_PATH;
       const parts: string[] = [`subpath=${subpath}`];
+      if (typeof args["glob"] === "string" && args["glob"].length > ZERO) {
+        parts.push(`glob=${args["glob"]}`);
+      }
       if (typeof args["depth"] === "number" && Number.isInteger(args["depth"])) {
         parts.push(`depth=${args["depth"]}`);
       }
@@ -130,7 +146,8 @@ function summarizeToolArguments(
           formatted.push(label);
         }
       }
-      return summarizeStringList(formatted);
+      const summary = summarizeStringList(formatted);
+      return args["lineNumbers"] === false ? `${summary}${AUDIT_PART_SEPARATOR}lineNumbers=false` : summary;
     }
 
     case TOOL_GIT_DIFF: {
@@ -138,6 +155,9 @@ function summarizeToolArguments(
       const parts: string[] = [`staged=${String(staged)}`];
       if (typeof args["baseRef"] === "string" && args["baseRef"].length > ZERO) {
         parts.push(`baseRef=${args["baseRef"]}`);
+      }
+      if (isSafeSelector(args["commit"], MAX_GIT_REF_LENGTH)) {
+        parts.push(`${AUDIT_COMMIT_PREFIX}${args["commit"]}`);
       }
       if (args["statOnly"] === true) {
         parts.push("statOnly=true");
@@ -169,6 +189,9 @@ function summarizeToolArguments(
         Number.isInteger(args["maxFiles"])
       ) {
         parts.push(`maxFiles=${args["maxFiles"]}`);
+      }
+      if (args["includeImports"] === true) {
+        parts.push("includeImports=true");
       }
       return parts.join(AUDIT_PART_SEPARATOR);
     }
