@@ -6,26 +6,6 @@ Choose `dirpeek serve` for localhost or your own HTTPS tunnel, `dirpeek temp` fo
 
 **Current release v0.6.1.** Multi-item `read_lines` batches preserve partial success, and `git_diff` avoids repeated matching commit hashes. Package versions and `SERVER_VERSION` are aligned at `0.6.1`. The Phase 2 `/view/` browser interface remains planned.
 
-## Upgrading to v0.6.1
-
-Rebuild the local CLI and refresh the connector for partial-success reads and corrected commit headers. **No Cloudflare relay Worker update is required over v0.4.0/v0.5.0/v0.6.0.**
-
-## Upgrading to v0.6.0
-
-**Breaking change for MCP clients.** Parse the JSON-RPC response once and use `result.content[0].text` directly. Successful `tools/call` responses now contain plain text with real newlines, quotes and backslashes. Remove any second `JSON.parse` on that field. Check `result.isError` as before. The five tools and their input schemas are unchanged apart from shorter descriptions.
-
-Rebuild the CLI and refresh the connector. **No Cloudflare relay Worker update is required over v0.4.0/v0.5.0.** Local TypeScript callers can still use the typed tool executors.
-
-## Upgrading to v0.5.0
-
-Rebuild the CLI and refresh your MCP connector to discover the new schemas. Clients parsing tool output must migrate from `files[].symbols` to the `outline` string. `read_lines` now prefixes content lines with `L<n>: ` by default; set `lineNumbers: false` for raw text. **No Cloudflare relay Worker update is required over v0.4.0.**
-
-## Upgrading to v0.4.0
-
-Update and rebuild the local CLI, then refresh your MCP connector or open a fresh chat to discover the five-tool schemas. The `search` response replaces `hits` with file-grouped `matches` containing merged context hunks; clients consuming the old response must migrate.
-
-The v0.4.0 release also changed `relay/`: MCP POST requests require `Content-Type: application/json` (otherwise `415`), and CLI WebSockets use `X-Dirpeek-Session-Id` and `X-Dirpeek-Reconnect` headers to prevent displaced sessions from reclaiming the relay. When upgrading a managed relay older than v0.4.0, run `dirpeek perma update` after updating the CLI to redeploy in-place without changing the sticky URL or `DIRPEEK_SECRET`. Legacy clients without session headers remain accepted, but need the updated CLI for reconnect ownership protection.
-
 ## 30-Second Quickstart
 
 Requires **Node.js 20+**.
@@ -33,6 +13,8 @@ Requires **Node.js 20+**.
 ### Install / Build from Workspace
 
 ```bash
+git clone https://github.com/BBDuort/dirpeek.git
+cd dirpeek
 npm install
 npm run build
 npm link --workspace=@dirpeek/cli
@@ -244,6 +226,30 @@ Config is stored in your platform's user config directory (`0600` permissions on
 - `DIRPEEK_SECRET` — override configured Cloudflare relay secret
 - `DIRPEEK_RELAY_DIR` — override package-relative `relay/` path used by Cloudflare setup, `perma update`, `perma rotate`, and `perma reset`
 - `DIRPEEK_CLOUDFLARED_PATH` — override path to an existing `cloudflared` binary
+
+---
+
+## Upgrading
+
+### Upgrading to v0.6.1
+
+Rebuild the local CLI and refresh the connector for partial-success reads and corrected commit headers. **No Cloudflare relay Worker update is required over v0.4.0/v0.5.0/v0.6.0.**
+
+### Upgrading to v0.6.0
+
+**Breaking change for MCP clients.** Parse the JSON-RPC response once and use `result.content[0].text` directly. Successful `tools/call` responses now contain plain text with real newlines, quotes and backslashes. Remove any second `JSON.parse` on that field. Check `result.isError` as before. The five tools and their input schemas are unchanged apart from shorter descriptions.
+
+Rebuild the CLI and refresh the connector. **No Cloudflare relay Worker update is required over v0.4.0/v0.5.0.** Local TypeScript callers can still use the typed tool executors.
+
+### Upgrading to v0.5.0
+
+Rebuild the CLI and refresh your MCP connector to discover the new schemas. Clients parsing tool output must migrate from `files[].symbols` to the `outline` string. `read_lines` now prefixes content lines with `L<n>: ` by default; set `lineNumbers: false` for raw text. **No Cloudflare relay Worker update is required over v0.4.0.**
+
+### Upgrading to v0.4.0
+
+Update and rebuild the local CLI, then refresh your MCP connector or open a fresh chat to discover the five-tool schemas. The `search` response replaces `hits` with file-grouped `matches` containing merged context hunks; clients consuming the old response must migrate.
+
+The v0.4.0 release also changed `relay/`: MCP POST requests require `Content-Type: application/json` (otherwise `415`), and CLI WebSockets use `X-Dirpeek-Session-Id` and `X-Dirpeek-Reconnect` headers to prevent displaced sessions from reclaiming the relay. When upgrading a managed relay older than v0.4.0, run `dirpeek perma update` after updating the CLI to redeploy in-place without changing the sticky URL or `DIRPEEK_SECRET`. Legacy clients without session headers remain accepted, but need the updated CLI for reconnect ownership protection.
 
 ---
 

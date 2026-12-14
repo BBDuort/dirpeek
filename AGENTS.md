@@ -19,7 +19,7 @@ Never expose file-writing, patching, deleting, or shell-execution tools to remot
 
 ## Mandatory Git, versioning, and release governance
 
-1. **Never auto-push.** Never run `git push` or create release tags unless the user explicitly instructs you to push in the current turn. Bootstrap ends after one local commit; no push, tag, or remote write is permitted in that task.
+1. **Never auto-push.** Never run `git push` or create release tags unless the user explicitly instructs you to push in the current turn.
 2. **Never auto-edit `CHANGELOG.md`.** During normal development and milestones, do not modify the changelog automatically. After its explicitly requested Phase 0 creation, update it only when the user explicitly requests changelog preparation immediately before a push. Wait for user review of the changelog before pushing.
 3. **Keep architecture and setup documentation current.** Whenever a milestone changes system structure, module boundaries, protocol contracts, tool schemas, CLI commands, or setup instructions, update `ARCHITECTURE.md` and/or `README.md` in the same task so every affected description remains accurate.
 4. **Use Semantic Versioning 2.0.0 with a leading `v`: `vMAJOR.MINOR.PATCH`.**

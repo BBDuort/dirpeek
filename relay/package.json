@@ -2,6 +2,7 @@
   "name": "@dirpeek/relay",
   "version": "0.6.1",
   "private": true,
+  "license": "GPL-3.0-only",
   "type": "module",
   "exports": {
     ".": {

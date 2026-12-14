@@ -2,6 +2,16 @@
   "name": "dirpeek",
   "version": "0.6.1",
   "private": true,
+  "description": "Give local and web AI assistants read-only MCP access to a local folder via localhost, a temporary tunnel, or a Cloudflare relay.",
+  "license": "GPL-3.0-only",
+  "homepage": "https://github.com/BBDuort/dirpeek#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/BBDuort/dirpeek.git"
+  },
+  "bugs": {
+    "url": "https://github.com/BBDuort/dirpeek/issues"
+  },
   "type": "module",
   "engines": {
     "node": ">=20.0.0"
