@@ -56,6 +56,9 @@ export function presentOutline(result: OutlineToolOutput): string {
 
 function presentReadItem(item: ReadLinesItemOutput): string {
   const target = item.symbol ? `${item.path}#${item.symbol}` : item.path;
+  if (item.error !== undefined) {
+    return `=== ${target} [error] ===\n${item.error}`;
+  }
   const range = [
     `L${item.startLine}-${item.endLine}/${item.totalLines}`,
     item.nextStartLine && `nextStartLine=${item.nextStartLine}`,
@@ -88,7 +91,8 @@ export function presentGitDiff(
     result.staged && "staged",
     result.baseRef && `baseRef=${result.baseRef}`,
     result.commit && `commit=${result.commit}`,
-    info && `${info.hash} ${info.date} ${info.subject}`,
+    info && result.commit?.toLowerCase() !== info.hash.toLowerCase() && info.hash,
+    info && `${info.date} ${info.subject}`,
     result.statOnly && "statOnly",
     result.excludedFiles && `excluded=${result.excludedFiles}`,
   ].filter(Boolean).join(" ");

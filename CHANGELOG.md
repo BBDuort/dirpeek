@@ -4,6 +4,17 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 ## [Unreleased]
 
+## [v0.6.1] - 2026-12-15
+
+### Fixed
+
+- Multi-item `read_lines` batches preserve successful reads alongside per-item file or symbol failures, rendered as inline `[error]` blocks with sanitized requested paths and empty content for failed items. Error items count toward the response byte budget. Complete batches set MCP `isError` only when every item failed. Validation still fails before file reads, single-item errors retain their existing behavior, and unexpected filesystem errors reach the sanitized dispatcher handler.
+- `git_diff` commit headers omit the repeated short hash when `commit` matches `commitInfo.hash`, ignoring case. Headers retain both values for differing refs, including `HEAD`, tags and full commit hashes.
+
+### Changed
+
+- Aligned package manifests, lockfile workspace versions and `SERVER_VERSION` to `0.6.1`, with regression tests and documentation for the fixes. Rebuild the local CLI and refresh the connector. **No Cloudflare relay Worker update is required over v0.4.0/v0.5.0/v0.6.0.**
+
 ## [v0.6.0] - 2026-12-15
 
 ### Added

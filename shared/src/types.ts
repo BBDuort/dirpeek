@@ -196,6 +196,7 @@ export interface ReadLinesToolInput {
 export interface ReadLinesItemOutput {
   path: string;
   symbol?: string;
+  error?: string;
   startLine: number;
   endLine: number;
   totalLines: number;

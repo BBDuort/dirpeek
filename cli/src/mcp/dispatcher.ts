@@ -29,6 +29,7 @@ import {
 import {
   ERROR_MESSAGE_INTERNAL_WORKSPACE_READ,
   ONE,
+  ZERO,
 } from "../constants.js";
 import { InvalidParamsError, SecurityFenceError, ToolExecutionError } from "../errors.js";
 import { createWorkspaceFence, type WorkspaceFence } from "../security/workspaceFence.js";
@@ -168,7 +169,9 @@ async function handleToolsCall(
       case TOOL_READ_LINES: {
         const input = validateReadLinesInput(rawArguments);
         const result = await executeReadLinesTool(fence, input);
-        return makeToolSuccessResult(presentReadLines(result));
+        const text = presentReadLines(result);
+        const allFailed = result.remainingItems === ZERO && result.items.every(item => item.error !== undefined);
+        return allFailed ? makeToolErrorResult(text) : makeToolSuccessResult(text);
       }
       case TOOL_GIT_DIFF: {
         const input = validateGitDiffInput(rawArguments);

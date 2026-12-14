@@ -2,7 +2,7 @@
 
 One local Node process, one workspace. All transports use `McpDispatcher` and `WorkspaceFence`. Remote clients get five read-only tools. Writes, patches, deletes, shell execution, credential management and workspace changes are never remote operations.
 
-Baseline `v0.6.0`. See [setup](README.md), [security](SECURITY.md) and [history](CHANGELOG.md).
+Baseline `v0.6.1`. See [setup](README.md), [security](SECURITY.md) and [history](CHANGELOG.md).
 
 ## Module map
 
@@ -30,15 +30,15 @@ Paths below are relative to each package's `src/`. File names omit `.ts`.
 
 MCP `2025-03-26` over JSON-RPC `2.0` supports `initialize`, `notifications/initialized`, `ping`, `tools/list` and `tools/call`. Unknown tools and unexpected argument keys fail validation.
 
-**v0.6.0 breaking change.** The dispatcher places plain text in `result.content[0].text` for successful calls across all transports. Decode only the outer JSON-RPC message. The previous inner JSON serialization is gone. `tools/list` still returns structured schemas with shorter descriptions. Package versions and `SERVER_VERSION` are `0.6.0`. No Cloudflare relay Worker update is required over `v0.4.0`/`v0.5.0`.
+**v0.6.0 breaking change.** The dispatcher places plain text in `result.content[0].text` for successful calls across all transports. Decode only the outer JSON-RPC message. The previous inner JSON serialization is gone. `tools/list` still returns structured schemas with shorter descriptions. Package versions and `SERVER_VERSION` are `0.6.1`. No Cloudflare relay Worker update is required over `v0.4.0`/`v0.5.0`/`v0.6.0`.
 
-The table describes the **local TypeScript executors**. Their return types are unchanged. A `?` marks an optional field, `=` gives a default and booleans default to false except `lineNumbers`.
+The table describes the **local TypeScript executors**. A `?` marks an optional field, `=` gives a default and booleans default to false except `lineNumbers`.
 
 | Tool | Input | Local result fields |
 | --- | --- | --- |
 | `tree` | `subpath?`, `glob?`, `depth?=4` (0–8), `maxEntries?=200` (1–500), `includeStats?`, `includeGit?` | `root, tree, entryCount, truncated, byteLength, git?: TreeGitInfo` |
 | `search` | `pattern` (1–256), `mode?=literal` or `regex`, `subpath?`, `glob?`, `filesOnly?`, `contextLines?=2` (0–5), `maxHits?=50` (1–100) | `matches: [{path, hunks: [{startLine, endLine, matchLines, content, lineTruncated?}]}], files?, hitCount, scannedFiles, truncated, byteLength` |
-| `read_lines` | `lineNumbers?=true`, `items: [{path, symbol?, startLine?, endLine?}]` (1–8) | `items: [{path, symbol?, startLine, endLine, totalLines, content, truncated, lineTruncated?, oversizedLines?, nextStartLine?}], truncated, remainingItems, byteLength` |
+| `read_lines` | `lineNumbers?=true`, `items: [{path, symbol?, startLine?, endLine?}]` (1–8) | `items: [{path, symbol?, error?, startLine, endLine, totalLines, content, truncated, lineTruncated?, oversizedLines?, nextStartLine?}], truncated, remainingItems, byteLength` |
 | `git_diff` | `staged?`, `baseRef?`, `commit?`, `statOnly?`, `paths?: string[]`, `maxBytes?=65536` (1–98304) | `isGitRepository, staged, baseRef?, commit?, commitInfo?: {hash, subject, date}, statOnly?, diff, truncated, byteLength, excludedFiles, untrackedFiles?, message?` |
 | `outline` | `subpath?`, `glob?`, `maxFiles?=30` (1–100), `includeImports?` | `outline, fileCount, skippedFiles, truncated, byteLength` |
 
@@ -49,7 +49,8 @@ Presenters use only the fields returned by the fenced executors. They omit `byte
 - `tree` preserves the indented tree. Optional `[git]` details show repository state, rename arrows, stats, recent commits, exclusions and availability flags. A final `[truncated]` applies to the combined result.
 - `search` groups hits under `=== path ===`. `L<n>* ` marks a hit, `L<n>: ` marks context and `---` separates gaps. Clipped hunks carry `[line truncated]`. A truncation footer counts displayed hits and scanned files. `filesOnly` gives counts and first lines per path. Empty results report the scan count.
 - `read_lines` prefixes content with `=== path#symbol [Lstart-end/total] ===`, omitting `#symbol` for ranges. Headers carry `nextStartLine`, `lineTruncated` and `oversized=L<n>` when applicable. Empty content shows `(empty)`. A batch footer reports pending `remainingItems` or otherwise unmarked truncation.
-- `git_diff` shows a non-repository message or the patch/stat text with optional comparison metadata, exclusions, `untracked:` paths and truncation. An empty comparison shows `(no changes)`.
+  Multi-item reads preserve successful items and show fence or symbol failures as `=== path#symbol [error] ===` followed by the message. The dispatcher sets `isError` for a batch only when every item failed and `remainingItems` is zero.
+- `git_diff` shows a non-repository message or the patch/stat text with optional comparison metadata, exclusions, `untracked:` paths and truncation. The header omits the short hash when it matches the requested commit ignoring case. An empty comparison shows `(no changes)`.
 - `outline` preserves formatted sections or reports no symbols. A single status line summarizes truncation and skipped files, inline for an empty result.
 
 ### Limits and execution

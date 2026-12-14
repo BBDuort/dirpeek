@@ -4,7 +4,11 @@ Give a local or web AI assistant **read-only MCP access** to a folder. The assis
 
 Choose `dirpeek serve` for localhost or your own HTTPS tunnel, `dirpeek temp` for a one-time Cloudflare Quick Tunnel, or `dirpeek perma` for a reusable Cloudflare relay. All three enforce the same local file restrictions.
 
-**Current release: v0.6.0.** Markdown section outlines and compact plain-text MCP results are implemented, with package versions and `SERVER_VERSION` aligned at `0.6.0`. The Phase 2 `/view/` browser interface remains planned.
+**Current release v0.6.1.** Multi-item `read_lines` batches preserve partial success, and `git_diff` avoids repeated matching commit hashes. Package versions and `SERVER_VERSION` are aligned at `0.6.1`. The Phase 2 `/view/` browser interface remains planned.
+
+## Upgrading to v0.6.1
+
+Rebuild the local CLI and refresh the connector for partial-success reads and corrected commit headers. **No Cloudflare relay Worker update is required over v0.4.0/v0.5.0/v0.6.0.**
 
 ## Upgrading to v0.6.0
 
@@ -161,6 +165,8 @@ All three transports return the same plain text. Headers identify files, and bri
 | `search` | Search allowed text by literal or regex, optionally filtered by POSIX `glob`. Under each `=== path ===`, `L12* ` marks a hit and `L13: ` marks context. `---` separates gaps. Previews are bounded and context is trimmed before hits. `filesOnly: true` gives lines like `src/app.ts (2 matches, first L12)`. |
 | `read_lines` | Request up to eight inclusive ranges, named declarations or Markdown sections. Headers like `=== src/app.ts#run [L3-8/20] ===` give the range and file length. `lineNumbers: false` removes the default `L<n>: ` labels. `lineTruncated` and `oversized=L3` flag previews. Resume at `nextStartLine` without `symbol` and resubmit any `remainingItems`. |
 | `git_diff` | Inspect working changes, the index (`staged: true`), a revision against the working tree (`baseRef`), or one `commit`. Optionally add literal `paths` and `statOnly`. A header gives active options, commit details and any `excluded=N` count. Only the default working comparison can include an `untracked:` section. |
+
+In a multi-item `read_lines` request, missing or blocked files and failed symbol lookups appear as inline `[error]` blocks alongside successful reads. Check each block because `isError` is set only when the entire batch has finished and every item failed.
 
 For Markdown, call `outline` with `{"subpath":"guide.md"}`. A line like `L10-42 ## Usage` identifies the section and its descendants. Pass `{"items":[{"path":"guide.md","symbol":"Usage"}]}` to `read_lines`. If more than one section has that name, use the immediate parent, for example `"Install.Usage"`.
 

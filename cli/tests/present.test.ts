@@ -140,6 +140,22 @@ describe("read_lines presentation", () => {
 });
 
 describe("git_diff presentation", () => {
+  const hash = "0024d69";
+  const commitInfo = { hash, date: "2026-12-15", subject: "Update tools" };
+
+  it.each([hash, hash.toUpperCase()])("prints a matching short hash only once for %s", (commit) => {
+    expect(presentGitDiff({ ...diff, commit, commitInfo }))
+      .toBe(`[commit=${commit} 2026-12-15 Update tools]\n(no changes)`);
+  });
+
+  it.each(["HEAD", "v0.6.0", "0024d69a0ebde430d5c2f83a70c97c62d16304b4"])(
+    "keeps the short hash alongside %s",
+    (commit) => {
+      expect(presentGitDiff({ ...diff, commit, commitInfo }))
+        .toBe(`[commit=${commit} ${hash} 2026-12-15 Update tools]\n(no changes)`);
+    },
+  );
+
   it("distinguishes missing repositories, no changes and untracked files", () => {
     expect(presentGitDiff({ ...diff, isGitRepository: false })).toBe("Workspace is not a Git repository.");
     expect(presentGitDiff({ ...diff, untrackedFiles: [] })).toBe("(no changes)");
