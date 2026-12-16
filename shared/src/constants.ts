@@ -3,7 +3,7 @@ import type { McpToolAnnotations } from "./types.js";
 export const MCP_PROTOCOL_VERSION = "2025-03-26";
 export const JSON_RPC_VERSION = "2.0";
 export const SERVER_NAME = "dirpeek";
-export const SERVER_VERSION = "0.6.2";
+export const SERVER_VERSION = "0.7.0";
 
 export const PARSE_ERROR = -32700;
 export const INVALID_REQUEST = -32600;

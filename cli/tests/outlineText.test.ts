@@ -104,6 +104,39 @@ describe("compact outline text", () => {
         imports: "vector, include/path.h",
       },
       { path: "app.c", source: ["#include <stdio.h>"], imports: "stdio.h" },
+      {
+        path: "app.kt",
+        source: [
+          "import foo.bar.Baz",
+          "import foo.bar.Baz as Alias",
+          "import foo.bar.*",
+          "/* /* import fake.Nested */ */",
+          'val s = """import fake.Raw"""',
+        ],
+        imports: "foo.bar.Baz, foo.bar.*",
+      },
+      {
+        path: "app.java",
+        source: [
+          "import java.util.List;",
+          "import static java.util.Collections.emptyList;",
+          "// import fake.Line;",
+          'String s = """import fake.TextBlock;""";',
+        ],
+        imports: "java.util.List, java.util.Collections.emptyList",
+      },
+      {
+        path: "app.cs",
+        source: [
+          "global using System;",
+          "using static System.Math;",
+          "using Alias = Acme.Tools;",
+          "using (var x = Open()) {}",
+          "using var y = Open();",
+          'var s = @"using Fake.Verbatim;";',
+        ],
+        imports: "System, System.Math, Acme.Tools",
+      },
       { path: "empty.ts", source: ["export function test() {}"], imports: "" },
     ];
     const fence = await createWorkspaceFence(ws.root);

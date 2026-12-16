@@ -27,6 +27,8 @@ const METADATA_BYTES = serializedBytes({
   byteLength: DEFAULT_RESPONSE_BYTE_BUDGET,
 });
 
+const REGEX_META_CHARS_PATTERN = /[.*+?^${}()|[\]\\]/g;
+
 function formatSymbol(symbol: OutlineSymbol, language: OutlineLanguage): string {
   const { line, endLine, name, parent, kind } = symbol;
   const range = endLine && endLine !== line ? `${line}-${endLine}` : String(line);
@@ -34,7 +36,8 @@ function formatSymbol(symbol: OutlineSymbol, language: OutlineLanguage): string 
   if (kind === "method" && parent && language !== "go" && language !== "luau") {
     const qualified = `${parent}.${name}`;
     if (!signature.includes(`${parent}::${name}`)) {
-      const identifier = new RegExp(`(?<![\\w$])${name.replaceAll("$", "\\$")}(?![\\w$])`);
+      const escapedName = name.replace(REGEX_META_CHARS_PATTERN, "\\$&");
+      const identifier = new RegExp(`(?<![\\w$])${escapedName}(?![\\w$])`);
       signature = signature.replace(identifier, () => qualified);
     }
     signature = `method ${signature}`;

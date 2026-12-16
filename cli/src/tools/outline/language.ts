@@ -3,10 +3,12 @@ import type { OutlineLanguage } from "@dirpeek/shared";
 import { NEWLINE_CHAR, ONE, ZERO } from "../../constants.js";
 import {
   CHAR_AMPERSAND,
+  CHAR_AT,
   CHAR_CLOSE_BRACKET,
   CHAR_CLOSE_BRACE,
   CHAR_COLON,
   CHAR_DASH,
+  CHAR_DOT,
   CHAR_EQUALS,
   CHAR_GREATER_THAN,
   CHAR_LESS_THAN,
@@ -17,6 +19,7 @@ import {
   CHAR_OPEN_BRACE,
   CHAR_OPEN_PAREN,
   CHAR_SPACE,
+  JAVA_ANNOTATION_INTERFACE_KEYWORD,
   MAX_HEADER_LOOKAHEAD_LINES,
   MAX_NESTED_HEADER_LINES,
   MAX_OUTLINE_SIGNATURE_CHARS,
@@ -36,6 +39,104 @@ export interface ExtractedHeader {
 
 const TS_DECLARATION_START =
   /^\s*(?:export|declare|async\s+function|function|class|interface|type|enum|namespace|const|let|var)\s+/;
+const IDENTIFIER_SEGMENT_PATTERN = /^[A-Za-z_$][\w$]*/;
+const WHITESPACE_CHAR_PATTERN = /\s/;
+
+export function consumeBalancedDelimited(
+  text: string,
+  startIndex: number,
+  openChar: string,
+  closeChar: string,
+): number {
+  if (text[startIndex] !== openChar) {
+    return NOT_FOUND_INDEX;
+  }
+  let depth = ZERO;
+  for (let index = startIndex; index < text.length; index += ONE) {
+    const ch = text[index];
+    if (ch === openChar) {
+      depth += ONE;
+    } else if (ch === closeChar) {
+      if (
+        closeChar === CHAR_GREATER_THAN &&
+        index > ZERO &&
+        (text[index - ONE] === CHAR_EQUALS || text[index - ONE] === CHAR_DASH)
+      ) {
+        continue;
+      }
+      depth -= ONE;
+      if (depth === ZERO) {
+        return index + ONE;
+      }
+    }
+  }
+  return NOT_FOUND_INDEX;
+}
+
+export function stripLeadingAtAnnotations(
+  text: string,
+  preserveAtInterface: boolean,
+): string {
+  let cursor = ZERO;
+  while (cursor < text.length) {
+    while (cursor < text.length && WHITESPACE_CHAR_PATTERN.test(text[cursor] ?? "")) {
+      cursor += ONE;
+    }
+    if (text[cursor] !== CHAR_AT) {
+      break;
+    }
+    const nameMatch = IDENTIFIER_SEGMENT_PATTERN.exec(text.slice(cursor + ONE));
+    if (nameMatch === null) {
+      break;
+    }
+    const firstName = nameMatch[ZERO];
+    let next = cursor + ONE + firstName.length;
+    if (
+      preserveAtInterface &&
+      firstName === JAVA_ANNOTATION_INTERFACE_KEYWORD &&
+      text[next] !== CHAR_COLON &&
+      text[next] !== CHAR_DOT
+    ) {
+      break;
+    }
+    if (text[next] === CHAR_COLON) {
+      const targetMatch = IDENTIFIER_SEGMENT_PATTERN.exec(text.slice(next + ONE));
+      if (targetMatch === null) {
+        break;
+      }
+      next += ONE + targetMatch[ZERO].length;
+    }
+    while (text[next] === CHAR_DOT) {
+      const segmentMatch = IDENTIFIER_SEGMENT_PATTERN.exec(text.slice(next + ONE));
+      if (segmentMatch === null) {
+        break;
+      }
+      next += ONE + segmentMatch[ZERO].length;
+    }
+    while (next < text.length && WHITESPACE_CHAR_PATTERN.test(text[next] ?? "")) {
+      next += ONE;
+    }
+    if (text[next] === CHAR_LESS_THAN) {
+      const afterAngle = consumeBalancedDelimited(text, next, CHAR_LESS_THAN, CHAR_GREATER_THAN);
+      if (afterAngle === NOT_FOUND_INDEX) {
+        return "";
+      }
+      next = afterAngle;
+      while (next < text.length && WHITESPACE_CHAR_PATTERN.test(text[next] ?? "")) {
+        next += ONE;
+      }
+    }
+    if (text[next] === CHAR_OPEN_PAREN) {
+      const afterParen = consumeBalancedDelimited(text, next, CHAR_OPEN_PAREN, CHAR_CLOSE_PAREN);
+      if (afterParen === NOT_FOUND_INDEX) {
+        return "";
+      }
+      next = afterParen;
+    }
+    cursor = next;
+  }
+  return text.slice(cursor).trimStart();
+}
 
 export function isTypeScriptDeclarationFile(relativePosixPath: string): boolean {
   const lower = relativePosixPath.toLowerCase();

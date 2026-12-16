@@ -19,7 +19,10 @@ import type { WorkspaceFence } from "../../security/workspaceFence.js";
 import { clampInteger } from "../bounds.js";
 import { compileGlobMatcher, type GlobMatcher } from "../glob.js";
 import { extractCppSymbols } from "./extractCpp.js";
+import { extractCSharpSymbols } from "./extractCSharp.js";
 import { extractGoSymbols } from "./extractGo.js";
+import { extractJavaSymbols } from "./extractJava.js";
+import { extractKotlinSymbols } from "./extractKotlin.js";
 import { extractLuauSymbols } from "./extractLuau.js";
 import { extractMarkdownSymbols } from "./extractMarkdown.js";
 import { extractPythonSymbols } from "./extractPython.js";
@@ -67,6 +70,12 @@ function extractCodeSymbols(
     case "c":
     case "cpp":
       return extractCppSymbols(stripped);
+    case "kotlin":
+      return extractKotlinSymbols(stripped);
+    case "java":
+      return extractJavaSymbols(stripped);
+    case "csharp":
+      return extractCSharpSymbols(stripped);
   }
 }
 

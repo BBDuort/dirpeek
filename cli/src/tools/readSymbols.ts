@@ -56,15 +56,20 @@ export function resolveReadSymbol(symbols: readonly OutlineSymbol[], query: stri
   const matches = symbols.filter(({ name, parent }) =>
     name === query || (parent && QUALIFIERS.some((separator) => `${parent}${separator}${name}` === query)),
   );
-  const [match] = matches;
+  const isQualified = QUALIFIERS.some((separator) => query.includes(separator));
+  const narrowed = !isQualified && matches.length > ONE
+    ? matches.filter((symbol) => !(symbol.kind === "method" && symbol.parent === symbol.name))
+    : matches;
+  const resolved = narrowed.length === ONE ? narrowed : matches;
+  const [match] = resolved;
   if (!match) {
     throw new ToolExecutionError(
       `Symbol "${query}" not found. Available symbols: ${symbolHints(symbols, false)}. Use outline or startLine and endLine.`,
     );
   }
-  if (matches.length > ONE) {
+  if (resolved.length > ONE) {
     throw new ToolExecutionError(
-      `Ambiguous symbol "${query}". Use a qualified name or startLine and endLine: ${symbolHints(matches, true)}.`,
+      `Ambiguous symbol "${query}". Use a qualified name or startLine and endLine: ${symbolHints(resolved, true)}.`,
     );
   }
   return match;

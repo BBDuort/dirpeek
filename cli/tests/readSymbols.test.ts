@@ -90,8 +90,14 @@ describe("read_lines symbol targeting", () => {
     ["app.lua", RUN, "function Service.run() end", ""],
     ["app.go", RUN, "func (s *Service) run() {}", "package main\n"],
     ["app.cpp", "Service::run", "void Service::run() {}", ""],
+    ["app.kt", RUN, "  fun run(): Boolean {\n    return true\n  }", "class Service {\n"],
+    ["app.java", RUN, "  public void run() {\n  }", "class Service {\n"],
+    ["app.cs", RUN, "  public void run() {\n  }", "class Service {\n"],
   ])("returns the raw declaration for %s %s", async (path, symbol, body, prefix) => {
-    const suffix = path.endsWith(".rs") ? "\n}" : "";
+    const suffix =
+      path.endsWith(".rs") || path.endsWith(".kt") || path.endsWith(".java") || path.endsWith(".cs")
+        ? "\n}"
+        : "";
     await writeWorkspaceFile(fence.canonicalRoot, path, prefix + body + suffix);
     const result = await executeReadLinesTool(fence, validateReadLinesInput({
       lineNumbers: false, items: [{ path, symbol }],

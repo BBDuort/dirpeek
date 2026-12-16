@@ -4,7 +4,7 @@ Give a local or web AI assistant **read-only MCP access** to a folder. The assis
 
 Choose `dirpeek serve` for localhost or your own HTTPS tunnel, `dirpeek temp` for a one-time Cloudflare Quick Tunnel, or `dirpeek perma` for a reusable Cloudflare relay. All three enforce the same local file restrictions.
 
-**Current release v0.6.2.** All five MCP tools now advertise their read-only behavior in `tools/list`. Package versions and `SERVER_VERSION` are aligned at `0.6.2`. The Phase 2 `/view/` browser interface remains planned.
+**Current release v0.7.0.** `outline` and `read_lines` symbol selectors now support Kotlin, Java and C#. Package versions and `SERVER_VERSION` are aligned at `0.7.0`. The Phase 2 `/view/` browser interface remains planned.
 
 ## 30-Second Quickstart
 
@@ -145,7 +145,7 @@ All three transports return the same plain text. Headers identify files, and bri
 | Tool | What It Gives Your AI |
 | --- | --- |
 | `tree` | Filter files and ancestors with a POSIX `glob`. Folded directories count all allowed direct children. `includeStats` adds bytes and text line counts, with size alone for binary or oversized files. `includeGit` appends a fenced `[git]` block with branch, head, status, diff stats, recent commits and any `incomplete` or unavailable flags. |
-| `outline` | Each `=== path [language] ===` section lists signatures and 1-based ranges for TS/JS/TSX/JSX, Python, Rust, Lua/Luau, Go and C/C++. Markdown (`.md`, `.markdown`) shows ATX headings outside code fences, without prose. `includeImports: true` adds distinct dependency targets for code only. `skipped=N` counts skipped files. |
+| `outline` | Each `=== path [language] ===` section lists signatures and 1-based ranges for TS/JS/TSX/JSX, Python, Rust, Lua/Luau, Go, C/C++, Kotlin (`.kt`, `.kts`), Java (`.java`) and C# (`.cs`). Markdown (`.md`, `.markdown`) shows ATX headings outside code fences, without prose. `includeImports: true` adds distinct dependency targets for code only. `skipped=N` counts skipped files. |
 | `search` | Search allowed text by literal or regex, optionally filtered by POSIX `glob`. Under each `=== path ===`, `L12* ` marks a hit and `L13: ` marks context. `---` separates gaps. Previews are bounded and context is trimmed before hits. `filesOnly: true` gives lines like `src/app.ts (2 matches, first L12)`. |
 | `read_lines` | Request up to eight inclusive ranges, named declarations or Markdown sections. Headers like `=== src/app.ts#run [L3-8/20] ===` give the range and file length. `lineNumbers: false` removes the default `L<n>: ` labels. `lineTruncated` and `oversized=L3` flag previews. Resume at `nextStartLine` without `symbol` and resubmit any `remainingItems`. |
 | `git_diff` | Inspect working changes, the index (`staged: true`), a revision against the working tree (`baseRef`), or one `commit`. Optionally add literal `paths` and `statOnly`. A header gives active options, commit details and any `excluded=N` count. Only the default working comparison can include an `untracked:` section. |
@@ -232,6 +232,10 @@ Config is stored in your platform's user config directory (`0600` permissions on
 ---
 
 ## Upgrading
+
+### Upgrading to v0.7.0
+
+Pull the latest changes, run `npm run build` and restart `dirpeek` for Kotlin (`.kt`, `.kts`), Java (`.java`) and C# (`.cs`) support in `outline` and `read_lines(symbol=...)`. **No Cloudflare relay Worker redeploy is required over v0.4.0–v0.6.2.** Earlier MCP output migrations below still apply when upgrading from older clients.
 
 ### Upgrading to v0.6.2
 
