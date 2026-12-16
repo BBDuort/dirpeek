@@ -2,9 +2,14 @@ import { MAX_OUTLINE_IMPORTS_PER_FILE, type OutlineLanguage } from "@dirpeek/sha
 import { NEWLINE_CHAR, ONE, ZERO } from "../../constants.js";
 import {
   CHAR_CLOSE_PAREN,
+  CHAR_DOT,
+  CHAR_OPEN_BRACE,
   CHAR_OPEN_PAREN,
+  CHAR_SEMICOLON,
   CHAR_SPACE,
+  CSHARP_VAR_KEYWORD,
   MAX_OUTLINE_IMPORT_CHARS,
+  NOT_FOUND_INDEX,
   TWO,
 } from "./constants.js";
 import type { StrippedSource } from "./stripper.js";
@@ -67,6 +72,48 @@ function* goImports(code: string, text: string): Generator<string> {
   }
 }
 
+const KOTLIN_IMPORT_PATTERN =
+  /^\s*import\s+((?:[A-Za-z_][\w$]*|`[^`\n]+`)(?:\s*\.\s*(?:[A-Za-z_][\w$]*|`[^`\n]+`|\*))*)/;
+const JAVA_IMPORT_PATTERN =
+  /\bimport\s+(?:static\s+)?([A-Za-z_$][\w$]*(?:\s*\.\s*(?:[A-Za-z_$][\w$]*|\*))*)\s*;/g;
+const CSHARP_USING_PATTERN =
+  /^(?:global\s+)?using\s+(?:static\s+)?(?:([A-Za-z_]\w*)\s*=\s*)?((?:global::)?[A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)*(?:<[^;()]+>)?)$/;
+const DOT_SPACING_PATTERN = /\s*\.\s*/g;
+
+function* kotlinImports(codeLines: readonly string[]): Generator<string> {
+  for (const line of codeLines) {
+    for (const part of line.split(CHAR_SEMICOLON)) {
+      const match = KOTLIN_IMPORT_PATTERN.exec(part);
+      if (match?.[ONE]) {
+        yield match[ONE].replace(DOT_SPACING_PATTERN, CHAR_DOT);
+      }
+    }
+  }
+}
+
+function* javaImports(code: string): Generator<string> {
+  for (const match of code.matchAll(JAVA_IMPORT_PATTERN)) {
+    if (match[ONE]) {
+      yield match[ONE].replace(DOT_SPACING_PATTERN, CHAR_DOT);
+    }
+  }
+}
+
+function* csharpImports(codeLines: readonly string[]): Generator<string> {
+  for (const line of codeLines) {
+    const segments = line.split(CHAR_SEMICOLON);
+    for (let index = ZERO; index < segments.length - ONE; index += ONE) {
+      const raw = segments[index] ?? "";
+      const braceIdx = raw.lastIndexOf(CHAR_OPEN_BRACE);
+      const statement = (braceIdx !== NOT_FOUND_INDEX ? raw.slice(braceIdx + ONE) : raw).trim();
+      const match = CSHARP_USING_PATTERN.exec(statement);
+      if (match?.[TWO] && match[ONE] !== CSHARP_VAR_KEYWORD) {
+        yield match[TWO].replace(DOT_SPACING_PATTERN, CHAR_DOT);
+      }
+    }
+  }
+}
+
 function* importTargets(source: StrippedSource, language: OutlineLanguage): Generator<string | null> {
   const { codeLines, noCommentLines } = source;
   const code = codeLines.join(NEWLINE_CHAR);
@@ -107,6 +154,15 @@ function* importTargets(source: StrippedSource, language: OutlineLanguage): Gene
           yield match?.[ONE] ?? match?.[TWO] ?? "";
         }
       }
+      return;
+    case "kotlin":
+      yield* kotlinImports(codeLines);
+      return;
+    case "java":
+      yield* javaImports(code);
+      return;
+    case "csharp":
+      yield* csharpImports(codeLines);
   }
 }
 

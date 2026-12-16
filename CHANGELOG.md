@@ -4,6 +4,21 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 ## [Unreleased]
 
+## [v0.7.0] - 2026-12-17
+
+### Added
+
+- Kotlin (`.kt`, `.kts`), Java (`.java`) and C# (`.cs`) support in `outline`, with declaration signatures, line ranges and optional deduplicated import summaries.
+- `read_lines(symbol=...)` support for declarations in all three languages, including qualified methods and Kotlin backtick names.
+
+### Fixed
+
+- Unqualified type names select the type over a same-named constructor when unambiguous; qualified names still select constructors. Outline method formatting escapes regex metacharacters in symbol names.
+
+### Changed
+
+- Aligned package manifests, lockfile workspace versions, `SERVER_VERSION` and current documentation to `0.7.0`. **No Cloudflare relay Worker redeploy is required over v0.4.0–v0.6.2.** Just pull, run `npm run build` and restart `dirpeek`.
+
 ## [v0.6.2] - 2026-12-16
 
 ### Fixed

@@ -50,6 +50,8 @@ export const CHAR_PERCENT = "%";
 export const CHAR_EXCLAMATION = "!";
 export const CHAR_CARET = "^";
 export const CHAR_TILDE = "~";
+export const CHAR_AT = "@";
+export const CHAR_DOLLAR = "$";
 export const CHAR_RAW_PREFIX = "r";
 export const CHAR_BYTE_PREFIX = "b";
 
@@ -62,6 +64,9 @@ export const TRIPLE_DOUBLE_QUOTE = "\"\"\"";
 export const TRIPLE_SINGLE_QUOTE = "'''";
 export const TS_ASYNC_KEYWORD = "async";
 export const LUAU_TYPEOF_KEYWORD = "typeof";
+export const KOTLIN_COMPANION_DEFAULT_NAME = "Companion";
+export const JAVA_ANNOTATION_INTERFACE_KEYWORD = "interface";
+export const CSHARP_VAR_KEYWORD = "var";
 
 export const TS_DECLARATION_SUFFIXES: readonly string[] = [
   ".d.ts",
@@ -91,6 +96,10 @@ export const OUTLINE_EXTENSION_TO_LANGUAGE: ReadonlyMap<string, OutlineLanguage>
     [".cxx", "cpp"],
     [".hpp", "cpp"],
     [".hh", "cpp"],
+    [".kt", "kotlin"],
+    [".kts", "kotlin"],
+    [".java", "java"],
+    [".cs", "csharp"],
     [".md", "markdown"],
     [".markdown", "markdown"],
   ]);
@@ -156,6 +165,61 @@ export const CPP_CONTROL_KEYWORDS: ReadonlySet<string> = new Set([
 
 export const CPP_CLASS_VIRT_SPECIFIERS: ReadonlySet<string> = new Set([
   "final",
+]);
+
+export const JAVA_CONTROL_KEYWORDS: ReadonlySet<string> = new Set([
+  "if",
+  "else",
+  "for",
+  "while",
+  "do",
+  "switch",
+  "case",
+  "default",
+  "catch",
+  "finally",
+  "synchronized",
+  "try",
+  "return",
+  "throw",
+  "new",
+  "assert",
+  "super",
+  "this",
+  "yield",
+  "when",
+]);
+
+export const CSHARP_CONTROL_KEYWORDS: ReadonlySet<string> = new Set([
+  "if",
+  "else",
+  "for",
+  "foreach",
+  "while",
+  "do",
+  "switch",
+  "case",
+  "default",
+  "catch",
+  "finally",
+  "try",
+  "lock",
+  "using",
+  "fixed",
+  "checked",
+  "unchecked",
+  "return",
+  "throw",
+  "new",
+  "where",
+  "typeof",
+  "nameof",
+  "sizeof",
+  "stackalloc",
+  "await",
+  "yield",
+  "base",
+  "this",
 ]);
 
 export const REGEX_PRECEDING_KEYWORDS: ReadonlySet<string> = new Set([

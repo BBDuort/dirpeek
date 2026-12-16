@@ -260,6 +260,9 @@ export type OutlineLanguage =
   | "go"
   | "c"
   | "cpp"
+  | "kotlin"
+  | "java"
+  | "csharp"
   | "markdown";
 
 export type OutlineSymbolKind =

@@ -3,11 +3,13 @@ import { CARRIAGE_RETURN_CHAR, NEWLINE_CHAR, ONE, ZERO } from "../../constants.j
 import { splitTextLines } from "../lineSplitter.js";
 import {
   CHAR_ASTERISK,
+  CHAR_AT,
   CHAR_BACKSLASH,
   CHAR_BACKTICK,
   CHAR_BYTE_PREFIX,
   CHAR_CLOSE_BRACKET,
   CHAR_DASH,
+  CHAR_DOLLAR,
   CHAR_DOUBLE_QUOTE,
   CHAR_EQUALS,
   CHAR_HASH,
@@ -169,6 +171,165 @@ function matchRustRawStringOpen(
   return { quoteIndex: cursor, hashes };
 }
 
+function consumeKotlinTripleQuotedString(
+  text: string,
+  startIndex: number,
+  codeChars: string[],
+  noCommentChars: string[],
+): number {
+  for (let k = ZERO; k < THREE; k += ONE) {
+    pushMasked(codeChars, noCommentChars, text[startIndex + k] ?? "", true, false);
+  }
+  let cursor = startIndex + THREE;
+  while (cursor < text.length) {
+    if (text.startsWith(TRIPLE_DOUBLE_QUOTE, cursor)) {
+      while (text[cursor + THREE] === CHAR_DOUBLE_QUOTE) {
+        pushMasked(codeChars, noCommentChars, CHAR_DOUBLE_QUOTE, true, false);
+        cursor += ONE;
+      }
+      for (let k = ZERO; k < THREE; k += ONE) {
+        pushMasked(codeChars, noCommentChars, CHAR_DOUBLE_QUOTE, true, false);
+      }
+      return cursor + THREE;
+    }
+    pushMasked(codeChars, noCommentChars, text[cursor] ?? "", true, false);
+    cursor += ONE;
+  }
+  return cursor;
+}
+
+function consumeJavaTextBlock(
+  text: string,
+  startIndex: number,
+  codeChars: string[],
+  noCommentChars: string[],
+): number {
+  for (let k = ZERO; k < THREE; k += ONE) {
+    pushMasked(codeChars, noCommentChars, text[startIndex + k] ?? "", true, false);
+  }
+  let cursor = startIndex + THREE;
+  while (cursor < text.length) {
+    const cur = text[cursor] ?? "";
+    if (cur === CHAR_BACKSLASH) {
+      pushMasked(codeChars, noCommentChars, cur, true, false);
+      cursor += ONE;
+      if (cursor < text.length) {
+        pushMasked(codeChars, noCommentChars, text[cursor] ?? "", true, false);
+        cursor += ONE;
+      }
+      continue;
+    }
+    if (text.startsWith(TRIPLE_DOUBLE_QUOTE, cursor)) {
+      for (let k = ZERO; k < THREE; k += ONE) {
+        pushMasked(codeChars, noCommentChars, CHAR_DOUBLE_QUOTE, true, false);
+      }
+      return cursor + THREE;
+    }
+    pushMasked(codeChars, noCommentChars, cur, true, false);
+    cursor += ONE;
+  }
+  return cursor;
+}
+
+function matchCSharpVerbatimStringOpen(text: string, startIndex: number): number {
+  const ch = text[startIndex];
+  const next = text[startIndex + ONE];
+  const after = text[startIndex + TWO];
+  if (ch === CHAR_AT && next === CHAR_DOUBLE_QUOTE) {
+    return startIndex + ONE;
+  }
+  if (
+    ((ch === CHAR_DOLLAR && next === CHAR_AT) || (ch === CHAR_AT && next === CHAR_DOLLAR)) &&
+    after === CHAR_DOUBLE_QUOTE
+  ) {
+    return startIndex + TWO;
+  }
+  return NOT_FOUND_INDEX;
+}
+
+function consumeCSharpVerbatimString(
+  text: string,
+  startIndex: number,
+  quoteIndex: number,
+  codeChars: string[],
+  noCommentChars: string[],
+): number {
+  for (let k = startIndex; k <= quoteIndex; k += ONE) {
+    pushMasked(codeChars, noCommentChars, text[k] ?? "", true, false);
+  }
+  let cursor = quoteIndex + ONE;
+  while (cursor < text.length) {
+    const cur = text[cursor] ?? "";
+    if (cur === CHAR_DOUBLE_QUOTE) {
+      if (text[cursor + ONE] === CHAR_DOUBLE_QUOTE) {
+        pushMasked(codeChars, noCommentChars, cur, true, false);
+        pushMasked(codeChars, noCommentChars, CHAR_DOUBLE_QUOTE, true, false);
+        cursor += TWO;
+        continue;
+      }
+      pushMasked(codeChars, noCommentChars, cur, true, false);
+      return cursor + ONE;
+    }
+    pushMasked(codeChars, noCommentChars, cur, true, false);
+    cursor += ONE;
+  }
+  return cursor;
+}
+
+function matchCSharpRawStringOpen(
+  text: string,
+  startIndex: number,
+): { readonly bodyStart: number; readonly quoteCount: number } | null {
+  let cursor = startIndex;
+  while (text[cursor] === CHAR_DOLLAR) {
+    cursor += ONE;
+  }
+  const quoteStart = cursor;
+  while (text[cursor] === CHAR_DOUBLE_QUOTE) {
+    cursor += ONE;
+  }
+  const quoteCount = cursor - quoteStart;
+  if (quoteCount < THREE) {
+    return null;
+  }
+  return { bodyStart: cursor, quoteCount };
+}
+
+function consumeCSharpRawString(
+  text: string,
+  startIndex: number,
+  bodyStart: number,
+  quoteCount: number,
+  codeChars: string[],
+  noCommentChars: string[],
+): number {
+  for (let k = startIndex; k < bodyStart; k += ONE) {
+    pushMasked(codeChars, noCommentChars, text[k] ?? "", true, false);
+  }
+  let cursor = bodyStart;
+  while (cursor < text.length) {
+    const cur = text[cursor] ?? "";
+    if (cur === CHAR_DOUBLE_QUOTE) {
+      let runEnd = cursor;
+      while (text[runEnd] === CHAR_DOUBLE_QUOTE) {
+        runEnd += ONE;
+      }
+      const runLength = runEnd - cursor;
+      for (let k = cursor; k < runEnd; k += ONE) {
+        pushMasked(codeChars, noCommentChars, CHAR_DOUBLE_QUOTE, true, false);
+      }
+      cursor = runEnd;
+      if (runLength >= quoteCount) {
+        return cursor;
+      }
+      continue;
+    }
+    pushMasked(codeChars, noCommentChars, cur, true, false);
+    cursor += ONE;
+  }
+  return cursor;
+}
+
 function stripCStyleSource(text: string, language: OutlineLanguage): StrippedSource {
   const codeChars: string[] = [];
   const noCommentChars: string[] = [];
@@ -176,8 +337,11 @@ function stripCStyleSource(text: string, language: OutlineLanguage): StrippedSou
     language === "typescript" || language === "javascript" || language === "go";
   const supportsRegexLiteral =
     language === "typescript" || language === "javascript";
-  const supportsNestedBlockComments = language === "rust";
+  const supportsNestedBlockComments = language === "rust" || language === "kotlin";
   const isRust = language === "rust";
+  const isKotlin = language === "kotlin";
+  const isJava = language === "java";
+  const isCSharp = language === "csharp";
   let canStartRegex = true;
 
   let index = ZERO;
@@ -265,7 +429,51 @@ function stripCStyleSource(text: string, language: OutlineLanguage): StrippedSou
       }
     }
 
+    if (isCSharp && (ch === CHAR_AT || ch === CHAR_DOLLAR)) {
+      const verbatimQuote = matchCSharpVerbatimStringOpen(text, index);
+      if (verbatimQuote !== NOT_FOUND_INDEX) {
+        index = consumeCSharpVerbatimString(text, index, verbatimQuote, codeChars, noCommentChars);
+        continue;
+      }
+      if (ch === CHAR_DOLLAR) {
+        const rawOpen = matchCSharpRawStringOpen(text, index);
+        if (rawOpen !== null) {
+          index = consumeCSharpRawString(
+            text,
+            index,
+            rawOpen.bodyStart,
+            rawOpen.quoteCount,
+            codeChars,
+            noCommentChars,
+          );
+          continue;
+        }
+      }
+    }
+
     if (ch === CHAR_DOUBLE_QUOTE) {
+      if (isKotlin && text.startsWith(TRIPLE_DOUBLE_QUOTE, index)) {
+        index = consumeKotlinTripleQuotedString(text, index, codeChars, noCommentChars);
+        continue;
+      }
+      if (isJava && text.startsWith(TRIPLE_DOUBLE_QUOTE, index)) {
+        index = consumeJavaTextBlock(text, index, codeChars, noCommentChars);
+        continue;
+      }
+      if (isCSharp) {
+        const rawOpen = matchCSharpRawStringOpen(text, index);
+        if (rawOpen !== null) {
+          index = consumeCSharpRawString(
+            text,
+            index,
+            rawOpen.bodyStart,
+            rawOpen.quoteCount,
+            codeChars,
+            noCommentChars,
+          );
+          continue;
+        }
+      }
       pushMasked(codeChars, noCommentChars, ch, true, false);
       index += ONE;
       while (index < text.length) {

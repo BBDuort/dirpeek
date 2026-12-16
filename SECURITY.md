@@ -1,6 +1,6 @@
 # Security policy
 
-This policy covers `v0.6.2`, including the read-only annotations in `tools/list`. Package versions and `SERVER_VERSION` are `0.6.2`. No Cloudflare relay Worker update is required over `v0.4.0`/`v0.5.0`/`v0.6.0`/`v0.6.1`. Managed relays older than v0.4.0 need `dirpeek perma update` for the earlier HTTP and session ownership changes.
+This policy covers `v0.7.0`, including Kotlin, Java and C# outlines and symbol reads and the read-only annotations in `tools/list`. Package versions and `SERVER_VERSION` are `0.7.0`. No Cloudflare relay Worker redeploy is required over `v0.4.0`–`v0.6.2`; pull the latest changes, run `npm run build` and restart `dirpeek`. Managed relays older than v0.4.0 need `dirpeek perma update` for the earlier HTTP and session ownership changes.
 
 Use `dirpeek serve` for direct local access or an independently managed HTTPS tunnel, `dirpeek temp` for a Cloudflare Quick Tunnel or `dirpeek perma` for a persistent Cloudflare relay. Browser views remain planned.
 
