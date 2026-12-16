@@ -52,10 +52,19 @@ export interface JsonSchemaObject {
   additionalProperties: boolean;
 }
 
+export interface McpToolAnnotations {
+  title?: string;
+  readOnlyHint?: boolean;
+  destructiveHint?: boolean;
+  idempotentHint?: boolean;
+  openWorldHint?: boolean;
+}
+
 export interface McpToolDefinition {
   name: ToolName;
   description: string;
   inputSchema: JsonSchemaObject;
+  annotations: McpToolAnnotations;
 }
 
 export interface McpTextContent {

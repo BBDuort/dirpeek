@@ -19,6 +19,7 @@ import {
   MAX_SYMBOL_QUERY_LENGTH,
   MAX_TREE_DEPTH,
   MAX_TREE_ENTRIES,
+  READ_ONLY_TOOL_ANNOTATIONS,
   TOOL_GIT_DIFF,
   TOOL_OUTLINE,
   TOOL_READ_LINES,
@@ -43,6 +44,7 @@ export * from "./validators.js";
 export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   {
     name: TOOL_TREE,
+    annotations: READ_ONLY_TOOL_ANNOTATIONS,
     description: "Bounded, filtered tree. Folded directories count direct children.",
     inputSchema: {
       type: "object",
@@ -89,6 +91,7 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   },
   {
     name: TOOL_SEARCH,
+    annotations: READ_ONLY_TOOL_ANNOTATIONS,
     description:
       "Search allowed text by line. Merged, bounded previews by file: L1* match, L2: context (1-based).",
     inputSchema: {
@@ -142,6 +145,7 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   },
   {
     name: TOOL_READ_LINES,
+    annotations: READ_ONLY_TOOL_ANNOTATIONS,
     description:
       "Batch 1-based inclusive ranges or whole outline symbols. Oversized lines give UTF-8 previews and continuation hints.",
     inputSchema: {
@@ -195,6 +199,7 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   },
   {
     name: TOOL_GIT_DIFF,
+    annotations: READ_ONLY_TOOL_ANNOTATIONS,
     description:
       "Read-only unified diff excluding denied and ignored paths. Working tree by default. Choose at most one of staged=true, baseRef, commit.",
     inputSchema: {
@@ -243,6 +248,7 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   },
   {
     name: TOOL_OUTLINE,
+    annotations: READ_ONLY_TOOL_ANNOTATIONS,
     description:
       "Code signatures and Markdown ATX headings (.md, .markdown) by file, 1-based ranges, no bodies.",
     inputSchema: {

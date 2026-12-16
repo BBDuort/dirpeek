@@ -4,6 +4,17 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 ## [Unreleased]
 
+## [v0.6.2] - 2026-12-16
+
+### Fixed
+
+- `tools/list` now advertises all five MCP tools as read-only and idempotent. Each tool sets `readOnlyHint` and `idempotentHint` to `true`, and `destructiveHint` and `openWorldHint` to `false`. Clients may still prompt for approval. Local access restrictions are unchanged.
+- The relay bridge test matches concurrent requests by JSON-RPC ID so it passes regardless of arrival order.
+
+### Changed
+
+- Aligned package manifests, lockfile workspace versions and `SERVER_VERSION` to `0.6.2`. Rebuild and restart the local CLI, then refresh or re-sync your MCP connector to pick up the updated `tools/list` annotations. **No Cloudflare relay Worker redeploy is required over v0.4.0/v0.5.0/v0.6.0/v0.6.1.**
+
 ## [v0.6.1] - 2026-12-15
 
 ### Fixed

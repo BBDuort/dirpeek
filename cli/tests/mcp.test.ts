@@ -15,7 +15,12 @@ import {
   type McpToolsListResult,
 } from "@dirpeek/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ERROR_MESSAGE_INTERNAL_WORKSPACE_READ, ONE } from "../src/constants.js";
+import {
+  ERROR_MESSAGE_INTERNAL_WORKSPACE_READ,
+  FIRST_LINE_NUMBER,
+  ONE,
+  ZERO,
+} from "../src/constants.js";
 import { createMcpDispatcher } from "../src/mcp/dispatcher.js";
 import {
   createTempWorkspace,
@@ -25,10 +30,22 @@ import {
   type TempWorkspace,
 } from "./helpers.js";
 
+const INITIALIZE_RPC_ID = 1;
+const PING_RPC_ID = 2;
+const LIST_RPC_ID = 3;
+const UNKNOWN_TOOL_RPC_ID = 10;
+const BAD_PARAMS_RPC_ID = 11;
+const UNKNOWN_METHOD_RPC_ID = 12;
+const INVALID_REQUEST_RPC_ID = 13;
+const NESTED_TREE_DEPTH = 2;
+const REVERSED_RANGE = { startLine: 5, endLine: 2 } as const;
+const LONG_LINE_LENGTH = 250;
+const LARGE_FILE_LINES = 350;
+const LINE_LABEL_WIDTH = 3;
 const workspaces: TempWorkspace[] = [];
 
 afterEach(async () => {
-  while (workspaces.length > 0) {
+  while (workspaces.length > ZERO) {
     const ws = workspaces.pop();
     if (ws !== undefined) {
       await ws.cleanup();
@@ -50,12 +67,12 @@ describe("MCP JSON-RPC dispatcher", () => {
 
     const initResp = (await dispatcher.dispatch({
       jsonrpc: JSON_RPC_VERSION,
-      id: 1,
+      id: INITIALIZE_RPC_ID,
       method: "initialize",
       params: {},
     })) as JsonRpcSuccessResponse;
     const initResult = initResp.result as McpInitializeResult;
-    expect(initResp.id).toBe(1);
+    expect(initResp.id).toBe(INITIALIZE_RPC_ID);
     expect(initResult.protocolVersion).toBe(MCP_PROTOCOL_VERSION);
     expect(initResult.serverInfo.name).toBe("dirpeek");
     expect(initResult.capabilities.tools).toEqual({});
@@ -68,14 +85,14 @@ describe("MCP JSON-RPC dispatcher", () => {
 
     const pingResp = (await dispatcher.dispatch({
       jsonrpc: JSON_RPC_VERSION,
-      id: 2,
+      id: PING_RPC_ID,
       method: "ping",
     })) as JsonRpcSuccessResponse;
     expect(pingResp.result).toEqual({});
 
     const listResp = (await dispatcher.dispatch({
       jsonrpc: JSON_RPC_VERSION,
-      id: 3,
+      id: LIST_RPC_ID,
       method: "tools/list",
     })) as JsonRpcSuccessResponse;
     const listResult = listResp.result as McpToolsListResult;
@@ -84,6 +101,14 @@ describe("MCP JSON-RPC dispatcher", () => {
     expect(toolNames).not.toContain("write_file");
     expect(toolNames).not.toContain("exec");
     expect(toolNames).not.toContain("delete_file");
+    for (const tool of listResult.tools) {
+      expect(tool.annotations, tool.name).toStrictEqual({
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      });
+    }
   });
 
   it("dispatches tools/call for all 5 tools and surfaces security errors with isError=true", async () => {
@@ -101,11 +126,11 @@ describe("MCP JSON-RPC dispatcher", () => {
       jsonrpc: JSON_RPC_VERSION,
       id: "tree-1",
       method: "tools/call",
-      params: { name: "tree", arguments: { depth: 2 } },
+      params: { name: "tree", arguments: { depth: NESTED_TREE_DEPTH } },
     })) as JsonRpcSuccessResponse;
     const treeCall = treeResp.result as McpToolCallResult;
     expect(treeCall.isError).toBeUndefined();
-    expect(treeCall.content[0]?.text).toBe(".\n  src/\n    main.ts");
+    expect(treeCall.content[ZERO]?.text).toBe(".\n  src/\n    main.ts");
 
     const searchResp = (await dispatcher.dispatch({
       jsonrpc: JSON_RPC_VERSION,
@@ -115,7 +140,7 @@ describe("MCP JSON-RPC dispatcher", () => {
     })) as JsonRpcSuccessResponse;
     const searchCall = searchResp.result as McpToolCallResult;
     expect(searchCall.isError).toBeUndefined();
-    expect(searchCall.content[0]?.text).toBe("=== src/main.ts ===\nL1* export const greeting = 'hello';");
+    expect(searchCall.content[ZERO]?.text).toBe("=== src/main.ts ===\nL1* export const greeting = 'hello';");
 
     const readResp = (await dispatcher.dispatch({
       jsonrpc: JSON_RPC_VERSION,
@@ -123,12 +148,14 @@ describe("MCP JSON-RPC dispatcher", () => {
       method: "tools/call",
       params: {
         name: "read_lines",
-        arguments: { items: [{ path: "src/main.ts", startLine: 1, endLine: 1 }] },
+        arguments: {
+          items: [{ path: "src/main.ts", startLine: FIRST_LINE_NUMBER, endLine: FIRST_LINE_NUMBER }],
+        },
       },
     })) as JsonRpcSuccessResponse;
     const readCall = readResp.result as McpToolCallResult;
     expect(readCall.isError).toBeUndefined();
-    expect(readCall.content[0]?.text).toBe("=== src/main.ts [L1-1/1] ===\nL1: export const greeting = 'hello';");
+    expect(readCall.content[ZERO]?.text).toBe("=== src/main.ts [L1-1/1] ===\nL1: export const greeting = 'hello';");
 
     const diffResp = (await dispatcher.dispatch({
       jsonrpc: JSON_RPC_VERSION,
@@ -138,7 +165,7 @@ describe("MCP JSON-RPC dispatcher", () => {
     })) as JsonRpcSuccessResponse;
     const diffCall = diffResp.result as McpToolCallResult;
     expect(diffCall.isError).toBeUndefined();
-    expect(diffCall.content[0]?.text).toContain("\n+export const greeting = 'hello';");
+    expect(diffCall.content[ZERO]?.text).toContain("\n+export const greeting = 'hello';");
 
     const outlineResp = (await dispatcher.dispatch({
       jsonrpc: JSON_RPC_VERSION,
@@ -148,7 +175,7 @@ describe("MCP JSON-RPC dispatcher", () => {
     })) as JsonRpcSuccessResponse;
     const outlineCall = outlineResp.result as McpToolCallResult;
     expect(outlineCall.isError).toBeUndefined();
-    expect(outlineCall.content[0]?.text).toMatch(/^=== src\/main\.ts \[typescript\] ===/);
+    expect(outlineCall.content[ZERO]?.text).toMatch(/^=== src\/main\.ts \[typescript\] ===/);
 
     const secretReadResp = (await dispatcher.dispatch({
       jsonrpc: JSON_RPC_VERSION,
@@ -161,7 +188,7 @@ describe("MCP JSON-RPC dispatcher", () => {
     })) as JsonRpcSuccessResponse;
     const secretCall = secretReadResp.result as McpToolCallResult;
     expect(secretCall.isError).toBe(true);
-    expect(secretCall.content[0]?.text).toContain("secret denylist");
+    expect(secretCall.content[ZERO]?.text).toContain("secret denylist");
   });
 
   it("returns JSON-RPC error codes for unknown tool, invalid params, unknown method, and invalid request", async () => {
@@ -170,7 +197,7 @@ describe("MCP JSON-RPC dispatcher", () => {
 
     const unknownTool = (await dispatcher.dispatch({
       jsonrpc: JSON_RPC_VERSION,
-      id: 10,
+      id: UNKNOWN_TOOL_RPC_ID,
       method: "tools/call",
       params: { name: "write_file", arguments: {} },
     })) as JsonRpcErrorResponse;
@@ -178,25 +205,25 @@ describe("MCP JSON-RPC dispatcher", () => {
 
     const badParams = (await dispatcher.dispatch({
       jsonrpc: JSON_RPC_VERSION,
-      id: 11,
+      id: BAD_PARAMS_RPC_ID,
       method: "tools/call",
       params: {
         name: "read_lines",
-        arguments: { items: [{ path: "a.txt", startLine: 5, endLine: 2 }] },
+        arguments: { items: [{ path: "a.txt", ...REVERSED_RANGE }] },
       },
     })) as JsonRpcErrorResponse;
     expect(badParams.error.code).toBe(INVALID_PARAMS);
 
     const unknownMethod = (await dispatcher.dispatch({
       jsonrpc: JSON_RPC_VERSION,
-      id: 12,
+      id: UNKNOWN_METHOD_RPC_ID,
       method: "resources/list",
     })) as JsonRpcErrorResponse;
     expect(unknownMethod.error.code).toBe(METHOD_NOT_FOUND);
 
     const invalidReq = (await dispatcher.dispatch({
       jsonrpc: "1.0",
-      id: 13,
+      id: INVALID_REQUEST_RPC_ID,
       method: "ping",
     })) as JsonRpcErrorResponse;
     expect(invalidReq.error.code).toBe(INVALID_REQUEST);
@@ -262,8 +289,8 @@ describe("MCP JSON-RPC dispatcher", () => {
     })) as JsonRpcSuccessResponse;
     const validTreeCall = validTreeResp.result as McpToolCallResult;
     expect(validTreeCall.isError).toBeUndefined();
-    expect(validTreeCall.content[0]?.text).toContain("1 line");
-    expect(validTreeCall.content[0]?.text).toMatch(/\n\[git\]\nbranch=\S+ head=\S+\nrecent:\n\w+ initial$/);
+    expect(validTreeCall.content[ZERO]?.text).toContain("1 line");
+    expect(validTreeCall.content[ZERO]?.text).toMatch(/\n\[git\]\nbranch=\S+ head=\S+\nrecent:\n\w+ initial$/);
 
     for (const params of [
       { name: "tree", arguments: { glob: "*.{ts,}" } },
@@ -299,7 +326,7 @@ describe("MCP JSON-RPC dispatcher", () => {
       jsonrpc: JSON_RPC_VERSION,
       id: "bad-diff-1",
       method: "tools/call",
-      params: { name: "git_diff", arguments: { extra: 1 } },
+      params: { name: "git_diff", arguments: { extra: ONE } },
     })) as JsonRpcErrorResponse;
     expect(unknownDiffParam.error.code).toBe(INVALID_PARAMS);
 
@@ -397,7 +424,7 @@ describe("MCP JSON-RPC dispatcher", () => {
       method: "tools/call",
       params: {
         name: "outline",
-        arguments: { maxFiles: 0 },
+        arguments: { maxFiles: ZERO },
       },
     })) as JsonRpcErrorResponse;
     expect(badOutlineMaxFiles.error.code).toBe(INVALID_PARAMS);
@@ -424,15 +451,15 @@ describe("MCP JSON-RPC dispatcher", () => {
     })) as JsonRpcSuccessResponse;
     const searchFilesOnlyCall = searchFilesOnlyResp.result as McpToolCallResult;
     expect(searchFilesOnlyCall.isError).toBeUndefined();
-    expect(searchFilesOnlyCall.content[0]?.text).toBe("src/index.ts (1 match, first L1)");
+    expect(searchFilesOnlyCall.content[ZERO]?.text).toBe("src/index.ts (1 match, first L1)");
   });
 
   it("keeps a plain-text read and its continuation within DEFAULT_RESPONSE_BYTE_BUDGET", async () => {
     const ws = await makeWorkspace();
-    const longLine = "y".repeat(250);
+    const longLine = "y".repeat(LONG_LINE_LENGTH);
     const largeLines = Array.from(
-      { length: 350 },
-      (_, index) => `L${String(index + 1).padStart(3, "0")}:${longLine}`,
+      { length: LARGE_FILE_LINES },
+      (_, index) => `L${String(index + FIRST_LINE_NUMBER).padStart(LINE_LABEL_WIDTH, "0")}:${longLine}`,
     );
     await writeWorkspaceFile(ws.root, "large.txt", largeLines.join("\n"));
 
@@ -444,13 +471,15 @@ describe("MCP JSON-RPC dispatcher", () => {
       method: "tools/call",
       params: {
         name: "read_lines",
-        arguments: { items: [{ path: "large.txt", startLine: 1, endLine: 350 }] },
+        arguments: {
+          items: [{ path: "large.txt", startLine: FIRST_LINE_NUMBER, endLine: LARGE_FILE_LINES }],
+        },
       },
     })) as JsonRpcSuccessResponse;
 
     const callResult = resp.result as McpToolCallResult;
     expect(callResult.isError).toBeUndefined();
-    const text = callResult.content[0]?.text ?? "";
+    const text = callResult.content[ZERO]?.text ?? "";
     expect(text).toMatch(/^=== large\.txt \[L1-\d+\/350 nextStartLine=\d+\] ===\nL1: L001:/);
     expect(Buffer.byteLength(text, "utf8")).toBeLessThanOrEqual(DEFAULT_RESPONSE_BYTE_BUDGET);
   });

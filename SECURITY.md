@@ -1,12 +1,14 @@
 # Security policy
 
-This policy covers `v0.6.1`, including partial-success batch reads and CLI presentation changes. Package versions and `SERVER_VERSION` are `0.6.1`. No Cloudflare relay Worker update is required over `v0.4.0`/`v0.5.0`/`v0.6.0`. Managed relays older than v0.4.0 need `dirpeek perma update` for the earlier HTTP and session ownership changes.
+This policy covers `v0.6.2`, including the read-only annotations in `tools/list`. Package versions and `SERVER_VERSION` are `0.6.2`. No Cloudflare relay Worker update is required over `v0.4.0`/`v0.5.0`/`v0.6.0`/`v0.6.1`. Managed relays older than v0.4.0 need `dirpeek perma update` for the earlier HTTP and session ownership changes.
 
 Use `dirpeek serve` for direct local access or an independently managed HTTPS tunnel, `dirpeek temp` for a Cloudflare Quick Tunnel or `dirpeek perma` for a persistent Cloudflare relay. Browser views remain planned.
 
 ## Implemented security boundary
 
 Every transport exposes only `tree`, `search`, `read_lines`, `git_diff` and `outline`. Remote clients cannot write, patch or delete files, run shell commands, manage a tunnel, change the listener, rotate credentials or deploy a Worker. Only the local operator can run CLI management commands. Bare `dirpeek` prints a menu without making network calls.
+
+The MCP `2025-03-26` `annotations` in `tools/list` describe all five tools as read-only and confined to the workspace. Clients decide when to prompt for approval. The local dispatcher and `WorkspaceFence` enforce access restrictions regardless of how clients interpret these hints.
 
 **Breaking change for MCP clients.** Successful `tools/call` results now carry plain text in `result.content[0].text`. Parse the outer JSON-RPC message once. The CLI formats only locally filtered results and preserves continuation hints, exclusion counts and Git failure flags. Existing byte checks on typed results and outgoing transport payloads still apply.
 

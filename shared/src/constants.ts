@@ -1,7 +1,9 @@
+import type { McpToolAnnotations } from "./types.js";
+
 export const MCP_PROTOCOL_VERSION = "2025-03-26";
 export const JSON_RPC_VERSION = "2.0";
 export const SERVER_NAME = "dirpeek";
-export const SERVER_VERSION = "0.6.1";
+export const SERVER_VERSION = "0.6.2";
 
 export const PARSE_ERROR = -32700;
 export const INVALID_REQUEST = -32600;
@@ -40,6 +42,13 @@ export const MCP_METHOD_INITIALIZED_NOTIFICATION = "notifications/initialized";
 export const MCP_METHOD_PING = "ping";
 export const MCP_METHOD_TOOLS_LIST = "tools/list";
 export const MCP_METHOD_TOOLS_CALL = "tools/call";
+
+export const READ_ONLY_TOOL_ANNOTATIONS = Object.freeze({
+  readOnlyHint: true,
+  destructiveHint: false,
+  idempotentHint: true,
+  openWorldHint: false,
+} satisfies McpToolAnnotations);
 
 export const TOOL_TREE = "tree";
 export const TOOL_SEARCH = "search";

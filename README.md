@@ -4,7 +4,7 @@ Give a local or web AI assistant **read-only MCP access** to a folder. The assis
 
 Choose `dirpeek serve` for localhost or your own HTTPS tunnel, `dirpeek temp` for a one-time Cloudflare Quick Tunnel, or `dirpeek perma` for a reusable Cloudflare relay. All three enforce the same local file restrictions.
 
-**Current release v0.6.1.** Multi-item `read_lines` batches preserve partial success, and `git_diff` avoids repeated matching commit hashes. Package versions and `SERVER_VERSION` are aligned at `0.6.1`. The Phase 2 `/view/` browser interface remains planned.
+**Current release v0.6.2.** All five MCP tools now advertise their read-only behavior in `tools/list`. Package versions and `SERVER_VERSION` are aligned at `0.6.2`. The Phase 2 `/view/` browser interface remains planned.
 
 ## 30-Second Quickstart
 
@@ -138,6 +138,8 @@ Each dispatched MCP request produces a single-line **live audit entry** with tim
 
 ## Strictly Read-Only MCP Tools (5 Tools)
 
+`tools/list` marks all five tools as read-only through MCP `annotations`. Your client may still ask for approval.
+
 All three transports return the same plain text. Headers identify files, and brief status tags appear only when needed. A `[truncated]` marker means the result is partial. Narrow the request or follow the read continuation hints.
 
 | Tool | What It Gives Your AI |
@@ -230,6 +232,10 @@ Config is stored in your platform's user config directory (`0600` permissions on
 ---
 
 ## Upgrading
+
+### Upgrading to v0.6.2
+
+Rebuild and restart the local CLI, then refresh or re-sync your MCP connector to pick up the updated `tools/list` annotations. **No Cloudflare relay Worker redeploy is required over v0.4.0/v0.5.0/v0.6.0/v0.6.1.**
 
 ### Upgrading to v0.6.1
 

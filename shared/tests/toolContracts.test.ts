@@ -17,6 +17,7 @@ import {
   MAX_TREE_GIT_DIFF_STAT_BYTES,
   MAX_TREE_GIT_RECENT_COMMITS,
   MAX_TREE_GIT_STATUS_ENTRIES,
+  READ_ONLY_TOOL_ANNOTATIONS,
   TOOL_GIT_DIFF,
   TOOL_OUTLINE,
   TOOL_READ_LINES,
@@ -24,6 +25,7 @@ import {
   TOOL_TREE,
   type GitDiffToolInput,
   type GitDiffToolOutput,
+  type McpToolDefinition,
   type OutlineLanguage,
   type OutlineSymbol,
   type OutlineToolInput,
@@ -47,6 +49,23 @@ const SAMPLE_LINE_NUMBER = 10;
 const SAMPLE_MATCH_COUNT = 3;
 
 describe("tool contracts", () => {
+  it("provides frozen read-only annotations for MCP tool definitions", () => {
+    expect(Object.isFrozen(READ_ONLY_TOOL_ANNOTATIONS)).toBe(true);
+    expect(READ_ONLY_TOOL_ANNOTATIONS).toStrictEqual({
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    });
+    const tool: McpToolDefinition = {
+      name: TOOL_TREE,
+      description: "List the folder tree",
+      inputSchema: { type: "object", properties: {}, additionalProperties: false },
+      annotations: READ_ONLY_TOOL_ANNOTATIONS,
+    };
+    expect(tool.annotations).toBe(READ_ONLY_TOOL_ANNOTATIONS);
+  });
+
   it("preserves the exact 5 strictly read-only MCP tool names and positive metadata caps", () => {
     expect(ALLOWED_TOOL_NAMES).toHaveLength(EXPECTED_TOOL_COUNT);
     expect(ALLOWED_TOOL_NAMES).toEqual([

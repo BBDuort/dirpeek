@@ -29,7 +29,7 @@ import {
   type RelayRequestEnvelope,
   type RelayResponseEnvelope,
 } from "@dirpeek/shared";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, assert, describe, expect, it, vi } from "vitest";
 import { HEADER_CONTENT_LENGTH, ONE, ZERO } from "../src/constants.js";
 import { assertSecurityHeaders, createRelayHarness } from "./helpers.js";
 
@@ -37,7 +37,6 @@ const EMPTY_BODY = "";
 const EXTRA_BYTES = 16;
 const CHUNK_SIZE_BYTES = 65536;
 const ASCII_CHAR_CODE_A = 65;
-const SECOND_REQUEST_INDEX = 1;
 const EXPECTED_TWO_FRAMES = 2;
 const FIRST_RPC_ID = "rpc-1";
 const SECOND_RPC_ID = "rpc-2";
@@ -87,13 +86,14 @@ describe("Streamable HTTP MCP bridge", () => {
       expect(serverSocket.sentMessages).toHaveLength(EXPECTED_TWO_FRAMES);
     });
 
-    const firstEnvelope = JSON.parse(
-      String(serverSocket.sentMessages[ZERO]),
-    ) as RelayRequestEnvelope;
-    const secondEnvelope = JSON.parse(
-      String(serverSocket.sentMessages[SECOND_REQUEST_INDEX]),
-    ) as RelayRequestEnvelope;
+    const envelopes = serverSocket.sentMessages.map(
+      (message) => JSON.parse(String(message)) as RelayRequestEnvelope,
+    );
+    const firstEnvelope = envelopes.find(({ payload }) => payload.id === FIRST_RPC_ID);
+    const secondEnvelope = envelopes.find(({ payload }) => payload.id === SECOND_RPC_ID);
 
+    assert.isDefined(firstEnvelope, FIRST_RPC_ID);
+    assert.isDefined(secondEnvelope, SECOND_RPC_ID);
     expect(firstEnvelope.type).toBe(RELAY_ENVELOPE_MCP_REQUEST);
     expect(secondEnvelope.type).toBe(RELAY_ENVELOPE_MCP_REQUEST);
     expect(firstEnvelope.requestId).not.toBe(secondEnvelope.requestId);

@@ -2,7 +2,7 @@
 
 One local Node process, one workspace. All transports use `McpDispatcher` and `WorkspaceFence`. Remote clients get five read-only tools. Writes, patches, deletes, shell execution, credential management and workspace changes are never remote operations.
 
-Baseline `v0.6.1`. See [setup](README.md), [security](SECURITY.md) and [history](CHANGELOG.md).
+Baseline `v0.6.2`. See [setup](README.md), [security](SECURITY.md) and [history](CHANGELOG.md).
 
 ## Module map
 
@@ -30,7 +30,9 @@ Paths below are relative to each package's `src/`. File names omit `.ts`.
 
 MCP `2025-03-26` over JSON-RPC `2.0` supports `initialize`, `notifications/initialized`, `ping`, `tools/list` and `tools/call`. Unknown tools and unexpected argument keys fail validation.
 
-**v0.6.0 breaking change.** The dispatcher places plain text in `result.content[0].text` for successful calls across all transports. Decode only the outer JSON-RPC message. The previous inner JSON serialization is gone. `tools/list` still returns structured schemas with shorter descriptions. Package versions and `SERVER_VERSION` are `0.6.1`. No Cloudflare relay Worker update is required over `v0.4.0`/`v0.5.0`/`v0.6.0`.
+All five `tools/list` entries share the frozen `READ_ONLY_TOOL_ANNOTATIONS` object. Each tool's `annotations` set `readOnlyHint` and `idempotentHint` to `true`, and `destructiveHint` and `openWorldHint` to `false`. The dispatcher omits the optional `title`.
+
+**v0.6.0 breaking change.** The dispatcher places plain text in `result.content[0].text` for successful calls across all transports. Decode only the outer JSON-RPC message. The previous inner JSON serialization is gone. `tools/list` still returns structured schemas with shorter descriptions. Package versions and `SERVER_VERSION` are `0.6.2`. No Cloudflare relay Worker update is required over `v0.4.0`/`v0.5.0`/`v0.6.0`/`v0.6.1`.
 
 The table describes the **local TypeScript executors**. A `?` marks an optional field, `=` gives a default and booleans default to false except `lineNumbers`.
 
