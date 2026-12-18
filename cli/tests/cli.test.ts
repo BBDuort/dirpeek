@@ -7,6 +7,7 @@ import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it } from "vitest";
 import { WebSocketServer, type RawData, type WebSocket } from "ws";
 import {
+  HEADER_DIRPEEK_ASSIGNED_WORKSPACE,
   HTTP_STATUS_NOT_FOUND,
   HTTP_STATUS_UNAUTHORIZED,
   INVALID_PARAMS,
@@ -20,6 +21,7 @@ import {
   TOOL_READ_LINES,
   WS_CLOSE_REASON_REPLACED,
   WS_CLOSE_REPLACED_BY_NEW_SESSION,
+  WS_CLOSE_WORKSPACE_NAME_CONFLICT,
   type RelayRequestEnvelope,
 } from "@dirpeek/shared";
 import { parseCliArgs } from "../src/cli/args.js";
@@ -57,6 +59,8 @@ import {
 const LOCALHOST_HOST = "127.0.0.1";
 const EPHEMERAL_PORT = 0;
 const TEST_SECRET = "cli-integration-secret-token-9876543210";
+const SPECIAL_SECRET = "private+key=123";
+const ENCODED_SECRET = encodeURIComponent(SPECIAL_SECRET);
 const TEST_RELAY_URL = "https://dirpeek-relay.example.workers.dev";
 const EXPECTED_GENERATED_HEX_LENGTH = 64;
 const SAMPLE_RESPONSE_BYTES = 154;
@@ -323,6 +327,7 @@ describe("CLI startup banner and live audit formatter", () => {
 
     const banner = formatStartupBanner({
       canonicalRoot: "/tmp/sample-project",
+      workspaceName: "sample-project",
       relayUrl: TEST_RELAY_URL,
       wsUrl: "wss://dirpeek-relay.example.workers.dev/ws",
     });
@@ -332,6 +337,7 @@ describe("CLI startup banner and live audit formatter", () => {
     expect(banner).toContain(MASKED_SECRET_DISPLAY);
     expect(banner).toContain("/mcp/<DIRPEEK_SECRET>");
     expect(banner).toContain("Ctrl+C");
+    expect(banner).toContain("Other permanent sessions stay active.");
     expect(banner).not.toContain(TEST_SECRET);
   });
 });
@@ -530,7 +536,7 @@ describe("CLI commands and process lifecycle", () => {
   });
 
   it("latches a directory, streams safe live audit logs, and handles repeated SIGINT cleanly", async () => {
-    const ws = await createTempWorkspace("dirpeek-cli-latch-");
+    const ws = await createTempWorkspace(`dirpeek-cli-${SPECIAL_SECRET}-${ENCODED_SECRET}-`);
     tempWorkspaces.push(ws);
     await writeWorkspaceFile(ws.root, "hello.txt", `${READABLE_CONTENT}${NEWLINE_CHAR}`);
     await writeWorkspaceFile(ws.root, ".env", `${SECRET_ENV_CONTENT}${NEWLINE_CHAR}`);
@@ -546,6 +552,9 @@ describe("CLI commands and process lifecycle", () => {
     });
     const address = wss.address() as AddressInfo;
 
+    wss.on("headers", (headers) => {
+      headers.push(`${HEADER_DIRPEEK_ASSIGNED_WORKSPACE}: workspace-2`);
+    });
     let serverSocket: WebSocket | null = null;
     const receivedMessages: string[] = [];
     wss.on("connection", (socket) => {
@@ -562,8 +571,8 @@ describe("CLI commands and process lifecycle", () => {
     const runPromise = runCli([COMMAND_PERMA, ws.root], {
       io: capturedIo.io,
       env: {
-        [ENV_VAR_RELAY_URL]: `http://${LOCALHOST_HOST}:${address.port}`,
-        [RELAY_SECRET_ENV_VAR]: TEST_SECRET,
+        [ENV_VAR_RELAY_URL]: `http://${LOCALHOST_HOST}:${address.port}/${ENCODED_SECRET}`,
+        [RELAY_SECRET_ENV_VAR]: SPECIAL_SECRET,
       },
       registerSignalHandlers: (onSignal) => {
         signalHolder.trigger = onSignal;
@@ -612,7 +621,7 @@ describe("CLI commands and process lifecycle", () => {
         ...envRequest.payload,
         params: {
           name: TOOL_READ_LINES,
-          arguments: { items: [{ path: `${TEST_SECRET}.txt` }] },
+          arguments: { items: [{ path: `${SPECIAL_SECRET}-${ENCODED_SECRET}.txt` }] },
         },
       },
     }));
@@ -621,7 +630,7 @@ describe("CLI commands and process lifecycle", () => {
       () =>
         capturedIo.getStdout().includes("hello.txt:1-1") &&
         capturedIo.getStdout().includes(".env:1-1") &&
-        capturedIo.getStdout().includes(`${MASKED_SECRET_DISPLAY}.txt`),
+        capturedIo.getStdout().includes(`${MASKED_SECRET_DISPLAY}-${MASKED_SECRET_DISPLAY}.txt`),
     );
 
     signalHolder.trigger?.(SIGNAL_SIGINT);
@@ -631,15 +640,53 @@ describe("CLI commands and process lifecycle", () => {
     expect(exitCode).toBe(CLI_EXIT_OK);
     const stdout = capturedIo.getStdout();
     const stderr = capturedIo.getStderr();
+    expect(stdout).toContain("Requested workspace: workspace");
+    expect(stdout).toContain("Tools:     tree, search, read_lines, git_diff, outline, workspaces");
     expect(stdout).toContain("CONNECTED");
+    expect(stdout).toContain("Relay session active (workspace: workspace-2)");
     expect(stdout).toContain("hello.txt:1-1");
     expect(stdout).toContain(".env:1-1");
     expect(stdout).toContain("Unlatched cleanly.");
-    expect(stdout).not.toContain(TEST_SECRET);
+    expect(stdout).toContain("unlatching");
+    for (const secret of [SPECIAL_SECRET, ENCODED_SECRET]) {
+      expect(stdout).not.toContain(secret);
+      expect(stderr).not.toContain(secret);
+    }
     expect(stdout).not.toContain(READABLE_CONTENT);
     expect(stdout).not.toContain(SECRET_ENV_CONTENT);
-    expect(stderr).not.toContain(TEST_SECRET);
     expect(receivedMessages.length).toBeGreaterThanOrEqual(ONE);
+  });
+
+  it("exits with masked, actionable guidance on an immediate workspace conflict", async () => {
+    const ws = await createTempWorkspace("dirpeek-cli-conflict-");
+    tempWorkspaces.push(ws);
+    const wss = new WebSocketServer({ host: LOCALHOST_HOST, port: EPHEMERAL_PORT });
+    activeWsServers.push(wss);
+    await new Promise<void>((resolve, reject) => {
+      wss.once("listening", resolve);
+      wss.once("error", reject);
+    });
+    const address = wss.address() as AddressInfo;
+    wss.on("connection", (socket) => {
+      socket.close(WS_CLOSE_WORKSPACE_NAME_CONFLICT, `Alias taken ${SPECIAL_SECRET} ${ENCODED_SECRET}`);
+    });
+    const captured = createCapturedIo();
+    const exit = await runCli([COMMAND_PERMA, ws.root, "--name=app"], {
+      io: captured.io,
+      env: {
+        [ENV_VAR_RELAY_URL]: `http://${LOCALHOST_HOST}:${address.port}`,
+        [RELAY_SECRET_ENV_VAR]: SPECIAL_SECRET,
+      },
+      registerSignalHandlers: () => () => undefined,
+    });
+    expect(exit).toBe(CLI_EXIT_ERROR);
+    expect(captured.getStdout()).toContain("Requested workspace: app");
+    expect(captured.getStdout()).not.toContain("CONNECTED");
+    expect(captured.getStderr()).toContain(String(WS_CLOSE_WORKSPACE_NAME_CONFLICT));
+    expect(captured.getStderr()).toContain("Alias taken");
+    expect(captured.getStderr()).toContain("--name");
+    expect(captured.getStderr()).not.toContain(SPECIAL_SECRET);
+    expect(captured.getStderr()).not.toContain(ENCODED_SECRET);
   });
 
   it("exits 0 on hot-swap close code 4001 and exits 1 on HTTP 401 auth failure", async () => {
@@ -672,6 +719,7 @@ describe("CLI commands and process lifecycle", () => {
     });
     expect(replaceCode).toBe(CLI_EXIT_OK);
     expect(replaceIo.getStdout()).toContain("4001");
+    expect(replaceIo.getStdout()).toContain("A newer session replaced this workspace");
     expect(replaceIo.getStdout()).not.toContain(TEST_SECRET);
 
     const authServer = http.createServer(

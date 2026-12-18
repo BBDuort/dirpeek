@@ -13,6 +13,7 @@ import {
   FLAG_GENERATE_SECRET,
   FLAG_HELP_LONG,
   FLAG_HELP_SHORT,
+  FLAG_NAME,
   FLAG_PREFIX,
   FLAG_RELAY_URL,
   FLAG_RELAY_URL_PREFIX,
@@ -31,6 +32,7 @@ import {
 import { CliUsageError } from "./errors.js";
 import { parseServeArgs } from "./serveArgs.js";
 import type { ParsedCliCommand } from "./types.js";
+import { isNameFlag, parseWorkspaceName } from "./workspaceArgs.js";
 
 function parseInitArgs(args: readonly string[]): ParsedCliCommand {
   let relayUrl: string | undefined;
@@ -137,8 +139,9 @@ function parseSetupArgs(args: readonly string[]): ParsedCliCommand {
   return { kind: "setup", update };
 }
 
-function parseTempArgs(args: readonly string[]): ParsedCliCommand {
+function parseWorkspaceArgs(kind: "temp" | "perma", args: readonly string[]): ParsedCliCommand {
   let directory: string | undefined;
+  let workspaceName: string | undefined;
   let reveal = false;
 
   for (let index = ZERO; index < args.length; index += ONE) {
@@ -148,30 +151,44 @@ function parseTempArgs(args: readonly string[]): ParsedCliCommand {
     }
 
     if (token === FLAG_HELP_LONG || token === FLAG_HELP_SHORT) {
-      return { kind: "temp_help" };
+      return { kind: kind === COMMAND_TEMP ? "temp_help" : "perma_help" };
     }
 
-    if (token === FLAG_REVEAL) {
+    if (isNameFlag(token)) {
+      workspaceName = parseWorkspaceName(token, args[index + ONE]);
+      if (token === FLAG_NAME) {
+        index += ONE;
+      }
+      continue;
+    }
+
+    if (kind === COMMAND_TEMP && token === FLAG_REVEAL) {
       reveal = true;
       continue;
     }
 
     if (token.startsWith(FLAG_PREFIX)) {
-      throw new CliUsageError(`Unknown option for temp: ${token}`);
+      throw new CliUsageError(`Unknown option for ${kind}: ${token}`);
     }
 
     if (directory !== undefined) {
-      throw new CliUsageError(`Unexpected argument for temp: ${token}`);
+      throw new CliUsageError(`Unexpected argument for ${kind}: ${token}`);
+    }
+    if (
+      kind === COMMAND_PERMA && workspaceName !== undefined &&
+      (token === SUBCOMMAND_UPDATE || token === SUBCOMMAND_ROTATE || token === SUBCOMMAND_RESET)
+    ) {
+      throw new CliUsageError(`perma ${token} does not accept ${FLAG_NAME}`);
     }
 
     directory = token;
   }
 
-  return {
-    kind: "temp",
+  const target = {
     ...(directory !== undefined ? { directory } : {}),
-    reveal,
+    ...(workspaceName !== undefined ? { workspaceName } : {}),
   };
+  return kind === COMMAND_TEMP ? { kind, ...target, reveal } : { kind, ...target };
 }
 
 function parseUrlArgs(args: readonly string[]): ParsedCliCommand {
@@ -310,33 +327,7 @@ function parsePermaArgs(args: readonly string[]): ParsedCliCommand {
     return parsePermaRotateArgs(args.slice(ONE));
   }
 
-  let directory: string | undefined;
-
-  for (let index = ZERO; index < args.length; index += ONE) {
-    const token = args[index];
-    if (token === undefined) {
-      continue;
-    }
-
-    if (token === FLAG_HELP_LONG || token === FLAG_HELP_SHORT) {
-      return { kind: "perma_help" };
-    }
-
-    if (token.startsWith(FLAG_PREFIX)) {
-      throw new CliUsageError(`Unknown option for perma: ${token}`);
-    }
-
-    if (directory !== undefined) {
-      throw new CliUsageError(`Unexpected argument for perma: ${token}`);
-    }
-
-    directory = token;
-  }
-
-  return {
-    kind: "perma",
-    ...(directory !== undefined ? { directory } : {}),
-  };
+  return parseWorkspaceArgs(COMMAND_PERMA, args);
 }
 
 export function parseCliArgs(argv: readonly string[]): ParsedCliCommand {
@@ -374,7 +365,7 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliCommand {
   }
 
   if (first === COMMAND_TEMP) {
-    return parseTempArgs(argv.slice(ONE));
+    return parseWorkspaceArgs(COMMAND_TEMP, argv.slice(ONE));
   }
 
   if (first === COMMAND_SERVE) {

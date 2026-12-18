@@ -40,6 +40,7 @@ export interface JsonSchemaProperty {
   maximum?: number;
   minLength?: number;
   maxLength?: number;
+  pattern?: string;
   minItems?: number;
   maxItems?: number;
   items?: JsonSchemaProperty | JsonSchemaObject;

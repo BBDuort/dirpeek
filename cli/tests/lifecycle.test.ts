@@ -799,7 +799,7 @@ describe("dirpeek perma live hotkeys", () => {
       getState: () => "connected",
       start: () => {
         clientStarted = true;
-        options.onConnected?.();
+        options.onConnected?.(options.dispatcher.workspaceName);
       },
       stop: async () => {
         stopCalls += ONE;
@@ -821,7 +821,7 @@ describe("dirpeek perma live hotkeys", () => {
 
     await waitForCondition(() => clientStarted);
     expect(captured.getStdout()).toContain(
-      "Controls:  [c] copy URL | [r] reveal URL | [Ctrl+C] unlatch and exit",
+      "Controls:  [c] copy URL | [r] reveal URL | [Ctrl+C] stop sharing this folder",
     );
     expect(captured.rawModeHistory).toEqual([true]);
 
@@ -924,7 +924,7 @@ describe("dirpeek perma live hotkeys", () => {
       getState: () => "connected",
       start: () => {
         clientStarted = true;
-        options.onConnected?.();
+        options.onConnected?.(options.dispatcher.workspaceName);
       },
       stop: async () => {
         stopCalls += ONE;

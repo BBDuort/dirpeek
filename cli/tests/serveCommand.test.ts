@@ -79,12 +79,12 @@ function post(url: string, method: string, params = {}, bearer?: string): Promis
 }
 
 describe("serve loopback HTTP", () => {
-  it("serves only the selected workspace and the five authenticated read-only tools", async () => {
+  it("serves only the selected workspace and the six authenticated read-only tools", async () => {
     const ws = await serveWorkspace();
     const directory = "project";
     await writeWorkspaceFile(ws.root, `${directory}/${FILE_NAME}`, FILE_CONTENT);
     await writeWorkspaceFile(ws.root, `${directory}/.env`, FILE_CONTENT);
-    const session = await ws.start([directory]);
+    const session = await ws.start([directory, "--name", "Local"]);
     const { url, output, errors, io } = session;
     const { hostname, origin, port, pathname } = new URL(url);
     const token = pathname.slice(RELAY_MCP_PATH_PREFIX.length);
@@ -94,6 +94,12 @@ describe("serve loopback HTTP", () => {
     expect(token).toMatch(SERVE_TOKEN_PATTERN);
     expect(output()).toContain(`${origin}${RELAY_MCP_PATH_PREFIX}${SERVE_TOKEN_PLACEHOLDER}`);
     expect(output()).toContain("ephemeral");
+    expect(output()).toContain("Workspace  Local");
+    expect(output()).toContain(`Tools      ${ALLOWED_TOOL_NAMES.join(", ")}`);
+    const names = await post(url, MCP_METHOD_TOOLS_CALL, { name: "workspaces" });
+    expect(await names.json()).toMatchObject({
+      result: { content: [{ type: "text", text: "workspaces (1):\nLocal" }] },
+    });
     expect(output()).toContain(`tailscale funnel ${port}`);
     expect(output()).toContain(`ngrok http ${port}`);
     expect(await (await fetch(origin + RELAY_ROUTE_HEALTH)).json()).toEqual({ ok: true });

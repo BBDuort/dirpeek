@@ -813,6 +813,7 @@ describe("lightweight zero-account dirpeek setup command", () => {
     expect(stdout).toContain("dirpeek temp");
     expect(stdout).toContain("dirpeek perma");
     expect(stdout).toContain("Ctrl+C");
+    expect(stdout).toContain("stop sharing this folder. Other permanent sessions stay active.");
     expect(stdout).toContain(fakeBinary);
   });
 

@@ -1,8 +1,10 @@
 # Architecture
 
-One local Node process, one workspace. All transports use `McpDispatcher` and `WorkspaceFence`. Remote clients get five read-only tools. Writes, patches, deletes, shell execution, credential management and workspace changes are never remote operations.
+Each local Node process owns one workspace through `McpDispatcher` and `WorkspaceFence`. Multiple `dirpeek perma` processes can share a relay. The local operator selects the folder each process exposes. MCP clients get six read-only tools. Remote writes, patches, deletes, shell execution and credential management remain unavailable.
 
-Baseline `v0.7.0`. See [setup](README.md), [security](SECURITY.md) and [history](CHANGELOG.md).
+**v0.8.0 — Multi-Workspace Latching.** Package versions and `SERVER_VERSION` are `0.8.0`. See [setup](README.md), [security](SECURITY.md) and [history](CHANGELOG.md).
+
+For the [v0.8.0 upgrade](README.md#upgrading-to-v080), rebuild the CLI and run `dirpeek perma update` once on existing managed Cloudflare relays to enable multi-workspace routing. The sticky URL and secret stay unchanged. Restart sessions and refresh the MCP connector to load `workspaces` and the `workspace` parameter.
 
 ## Module map
 
@@ -12,9 +14,9 @@ Paths below are relative to each package's `src/`. File names omit `.ts`.
 
 | Package | Start here |
 | --- | --- |
-| `@dirpeek/shared` | `constants` and `types` cover RPC, MCP, caps and denied names. `relayConstants` and `relayTypes` define routes, headers, timing and envelopes. `mcpHttp` validates HTTP payloads across all modes. |
+| `@dirpeek/shared` | `constants` and `types` cover RPC, MCP, caps and denied names. `relayConstants` and `relayTypes` define routes, headers, timing and envelopes. `workspace` validates, sanitizes and normalizes workspace names. `mcpHttp` validates HTTP payloads across all modes. |
 | `@dirpeek/cli` | `index` exports the library. `bin` starts `cli/run`. `constants` and `errors` define limits and failures. |
-| `@dirpeek/relay` | `index` exports `worker` (routing, `auth`, `mcpPayload`, `responses`) and `durableObject` (`session`, `envelopes`, `types`, `constants`). `relay/wrangler.toml` binds `RELAY_DO` to `DirpeekRelayDurableObject` via `new_sqlite_classes`. |
+| `@dirpeek/relay` | `index` exports `worker` (routing, `auth`, `mcpPayload`, `responses`) and `durableObject` (`session`, `workspaceAssignment`, `supersededSessions`, `workspaceSockets`, `workspaceRouting`, `envelopes`, `types`, `constants`). `relay/wrangler.toml` binds `RELAY_DO` to `DirpeekRelayDurableObject` via `new_sqlite_classes`. |
 
 | CLI directory | Responsibility |
 | --- | --- |
@@ -24,15 +26,19 @@ Paths below are relative to each package's `src/`. File names omit `.ts`.
 | `tools/outline/` | `index` dispatches by `language` and `constants`, including `extractKotlin`, `extractJava` and `extractCSharp`. `stripper` aligns lines for code extractors and `imports`. `braceScopes` tracks bodies. `extractMarkdown` reads raw lines. `format` budgets output. |
 | `temp/` | `server`, `auth`, `payload` and `responses` implement loopback HTTP for both local modes. `cloudflaredInstaller`, `tunnelRunner` and `tunnelOutput` manage Quick Tunnels. |
 | `relay/` | `client` owns outbound WebSocket state. `url` builds endpoints and auth headers, `envelopes` checks frames, `backoff` schedules retries and `audit` builds local request summaries. |
-| `cli/` | `args`, `serveArgs` and `run` dispatch commands. `format` re-exports `helpFormat` (menus and help) and handles banners, summaries, redaction and audits. See also `serveFormat`, `sessionHotkeys`, `prompt`, `clipboard`, `config` and `serveToken`. |
+| `cli/` | `args`, `serveArgs` and `run` dispatch commands. `workspaceArgs` validates aliases and `workspaceTarget` creates a dispatcher for all three transports. `format` re-exports `helpFormat` (menus and help) and handles banners, summaries, redaction and audits. See also `serveFormat`, `sessionHotkeys`, `prompt`, `clipboard`, `config` and `serveToken`. |
 
 ## Read-only MCP contract
 
 MCP `2025-03-26` over JSON-RPC `2.0` supports `initialize`, `notifications/initialized`, `ping`, `tools/list` and `tools/call`. Unknown tools and unexpected argument keys fail validation.
 
-All five `tools/list` entries share the frozen `READ_ONLY_TOOL_ANNOTATIONS` object. Each tool's `annotations` set `readOnlyHint` and `idempotentHint` to `true`, and `destructiveHint` and `openWorldHint` to `false`. The dispatcher omits the optional `title`.
+All six `tools/list` entries share the frozen `READ_ONLY_TOOL_ANNOTATIONS` object. Each tool's `annotations` set `readOnlyHint` and `idempotentHint` to `true`, and `destructiveHint` and `openWorldHint` to `false`. The dispatcher omits the optional `title`.
 
-**v0.6.0 breaking change.** The dispatcher places plain text in `result.content[0].text` for successful calls across all transports. Decode only the outer JSON-RPC message. The previous inner JSON serialization is gone. `tools/list` still returns structured schemas with shorter descriptions. Package versions and `SERVER_VERSION` are `0.7.0`. No Cloudflare relay Worker redeploy is required over `v0.4.0`–`v0.6.2`; pull the latest changes, run `npm run build` and restart `dirpeek`.
+**v0.6.0 breaking change.** The dispatcher places plain text in `result.content[0].text` for successful calls across all transports. Decode only the outer JSON-RPC message. The previous inner JSON serialization is gone. `tools/list` still returns structured schemas with shorter descriptions.
+
+`createMcpDispatcher(root, { workspaceName })` exposes the canonical root and local name. Without `--name <alias>` or `--name=<alias>`, it sanitizes the canonical basename and falls back to `default`. Names allow 1–64 ASCII letters, digits, dots, underscores and hyphens.
+
+`workspaces` accepts omitted arguments or `{}`. Local dispatch returns `workspaces (1):` and the name on the next line. The relay lists names sorted by case-insensitive key, even when no CLI is connected (then it returns `No workspaces are currently latched.`). The five file tools accept an optional top-level `workspace`. The relay or local validator checks it case-insensitively and removes it before file execution. Invalid selectors and invalid discovery arguments return `-32602`. Unknown names and ambiguous calls return `isError: true` with the active names. Each batch targets one root.
 
 The table describes the **local TypeScript executors**. A `?` marks an optional field, `=` gives a default and booleans default to false except `lineNumbers`.
 
@@ -97,8 +103,14 @@ Both bind only `127.0.0.1`, use a fresh 32-byte random hex token by default and 
 
 `permaCommand` offers setup or existing config before `latchCommand` connects. Unconfigured noninteractive starts fail. Reject credentials, queries and MCP paths in relay bases. The Worker requires `DIRPEEK_SECRET` and strips MCP credentials before forwarding. `GET /ws` requires Bearer auth and upgrade (`426`).
 
-- Singleton `default` holds one active hibernating CLI socket. Validate and bound `RelayEnvelope` frames. Correlate by `requestId`. Offline returns `503` (`WORKSPACE_OFFLINE -32001`), timeout after 15 s returns `504` (`RELAY_TIMEOUT -32002`). Forward in memory only. Never store files, paths, payloads or credentials in cloud storage or application logs.
-- A latch UUID travels in `X-Dirpeek-Session-Id` and survives hibernation in the socket attachment. Send `X-Dirpeek-Reconnect: 1` only after an initial open. Fresh latches, matching reconnects and legacy clients can replace a socket (`4001`), immediately failing orphaned calls offline. Reject stale reconnects with `4001` without displacing the owner.
+**Treat the sticky MCP URL as an operator-only credential.** In v0.8.0, `/mcp` and `/ws` share `DIRPEEK_SECRET`. Anyone with the URL can read every latched workspace and use the secret to connect or replace sessions on `/ws`. Separate MCP read tokens and WebSocket registration tokens are planned for a future release.
+
+- The singleton `default` supports concurrent hibernating sockets without a dirpeek workspace count cap. `workspaceSockets` restores active entries from socket attachments. `workspaceRouting` validates tool names, argument objects and workspace selectors before routing. Discovery and routing errors bypass local audit. Relay-handled `tools/call` notifications with an omitted ID receive an empty `202`, including validation failures. Explicit `id: null` receives a JSON-RPC response. Other MCP methods go to the first sorted workspace.
+- The CLI sends `X-Dirpeek-Workspace`, a latch UUID in `X-Dirpeek-Session-Id` and the SHA-256 hex digest of the canonical root in `X-Dirpeek-Workspace-Key`. The raw root stays local during registration. Only a user-supplied alias sets `X-Dirpeek-Workspace-Explicit: 1`. Attachments preserve the assigned name, key, explicit flag and session ID across hibernation.
+- `workspaceAssignment` suffixes automatic collisions starting at `-2`, shortening the base as needed. A conflicting explicit alias closes with `4002` and no assignment header. The client exits with an error without retrying. A successful upgrade returns `X-Dirpeek-Assigned-Workspace`. The CLI displays the validated assignment and reuses it with `X-Dirpeek-Reconnect: 1`. Without a valid assignment it waits for a WebSocket pong before announcing a legacy connection.
+- A fresh latch with the same key replaces the prior socket (`4001`). Keyed reconnects must match the active session for that key. If the key is free, normal name assignment applies, including suffixes and explicit conflicts. `supersededSessions` rejects displaced retries while the [in-memory guard](SECURITY.md#workspace-visibility-and-isolation) retains their IDs. Legacy clients without workspace headers use a default name and retain legacy replacement behavior.
+- `RelaySession` checks the full UTF-8 WebSocket envelope against the 262,144-byte frame cap before sending or starting a timer. Oversized requests receive `413`. Oversized relay results return a bounded `413` error (`INTERNAL_ERROR -32603`) with the original ID when it fits. Requests correlate by socket and request ID. Closing a socket fails only its pending requests. Offline requests return `503` (`WORKSPACE_OFFLINE -32001`), and a 15-second timeout returns `504` (`RELAY_TIMEOUT -32002`). The relay forwards file payloads in memory only.
+- Without a valid assignment header, a separate 10-second deadline requires a WebSocket control-frame pong. Text and JSON pongs only acknowledge heartbeats. An unconfirmed connection closes and retries with backoff.
 - Auto-respond to `ping` with `pong`. Heartbeats run every 30 seconds with 10-second pong and handshake deadlines. Retry transient loss with bounded exponential backoff and jitter. Stop on replacement, `401` (`auth_failed`) or `404` (`relay_not_found`). Normal shutdown (`1000`) and replacement exit cleanly.
 
 ## Local controls and configuration
@@ -120,5 +132,7 @@ Bare `dirpeek` prints the menu offline. Single `c` copies and `r` reveals the UR
 5. Temporary Quick Tunnels, permanent sessions and CLI menu.
 6. Git context, outlines, search improvements and session hardening.
 7. Compact ranges, imports, numbered symbol reads, commit diffs and `serve`.
-8. Planned zero-JS `/view/` with ephemeral 256-bit tokens, the same fence, no indexing and no caching.
-9. Planned public release after security, interoperability and release review.
+8. Kotlin, Java and C# outlines and symbol reads.
+9. Multi-workspace latching, discovery and selection on a shared permanent URL.
+
+Future work includes a zero-JS `/view/` with ephemeral 256-bit tokens, the same fence, no indexing and no caching. Public release follows security, interoperability and release review.

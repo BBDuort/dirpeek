@@ -52,7 +52,9 @@ export function redactSecretFromText(text: string, secret: string): string {
   if (secret.length === ZERO) {
     return sanitizeSingleLine(text);
   }
-  return sanitizeSingleLine(text.replaceAll(secret, MASKED_SECRET_DISPLAY));
+  const encoded = encodeURIComponent(secret);
+  const masked = encoded === secret ? text : text.replaceAll(encoded, MASKED_SECRET_DISPLAY);
+  return sanitizeSingleLine(masked.replaceAll(secret, MASKED_SECRET_DISPLAY));
 }
 
 export function formatMaskedUrlOutput(relayUrl: string): string {
@@ -103,19 +105,22 @@ export function formatLightweightSetupSummary(params: {
     "",
     "Quickstart:",
     "  dirpeek temp [folder]  - instant one-time read-only link for any folder (no account needed)",
-    "  dirpeek perma [folder] - permanent sticky link on your own free Cloudflare account (hot-swap anytime)",
-    "  Ctrl+C                 - stop sharing and close the link immediately anytime",
+    "  dirpeek perma [folder] - share multiple folders on one permanent Cloudflare link",
+    "  Ctrl+C                 - stop sharing this folder. Other permanent sessions stay active.",
   ].join(NEWLINE_CHAR);
 }
 
 export function formatTempStartupBanner(params: {
   readonly canonicalRoot: string;
+  readonly workspaceName: string;
   readonly publicBaseUrl: string;
   readonly publicMcpUrl: string;
   readonly copiedToClipboard: boolean;
   readonly reveal: boolean;
+  readonly redact?: (text: string) => string;
 }): string {
-  const mcpShape = buildTempMcpEndpointShape(params.publicBaseUrl);
+  const redact = params.redact ?? sanitizeSingleLine;
+  const mcpShape = redact(buildTempMcpEndpointShape(params.publicBaseUrl));
   const toolsList = ALLOWED_TOOL_NAMES.join(", ");
   const clipboardLine = params.copiedToClipboard
     ? "Clipboard: One-time MCP URL copied! Ready to paste."
@@ -125,7 +130,8 @@ export function formatTempStartupBanner(params: {
 
   const lines = [
     `${formatVersionText()} - temporary session (strictly read-only)`,
-    `Latched:   ${params.canonicalRoot}`,
+    `Latched:   ${redact(params.canonicalRoot)}`,
+    `Workspace: ${redact(params.workspaceName)}`,
     `Tools:     ${toolsList}`,
     `MCP URL:   ${mcpShape}`,
   ];
@@ -227,6 +233,7 @@ export function formatPermaUpdateSummary(params: {
     `Relay:     ${httpBase}`,
     `MCP URL:   ${mcpShape} (unchanged)`,
     "Secret:    Unchanged (existing Gemini/ChatGPT connector keeps working without edits).",
+    "Next step: Restart your sessions and refresh the MCP connector to discover updated tools.",
   ].join(NEWLINE_CHAR);
 }
 
@@ -263,19 +270,24 @@ export function formatPermaRotateSummary(params: {
 
 export function formatStartupBanner(params: {
   readonly canonicalRoot: string;
+  readonly workspaceName: string;
   readonly relayUrl: string;
   readonly wsUrl: string;
+  readonly redact?: (text: string) => string;
 }): string {
-  const mcpShape = buildRelayMcpEndpointShape(params.relayUrl);
+  const redact = params.redact ?? sanitizeSingleLine;
+  const mcpShape = redact(buildRelayMcpEndpointShape(params.relayUrl));
   const toolsList = ALLOWED_TOOL_NAMES.join(", ");
   return [
     `${formatVersionText()} - permanent relay (strictly read-only)`,
-    `Latched:   ${params.canonicalRoot}`,
-    `Relay:     ${params.wsUrl} (auth: ${AUTH_BEARER_PREFIX}${MASKED_SECRET_DISPLAY})`,
+    `Folder:    ${redact(params.canonicalRoot)}`,
+    `Requested workspace: ${redact(params.workspaceName)}`,
+    `Relay:     ${redact(params.wsUrl)} (auth: ${AUTH_BEARER_PREFIX}${MASKED_SECRET_DISPLAY})`,
     `MCP URL:   ${mcpShape}`,
     `Tools:     ${toolsList}`,
     "Connect:   Gemini (Connected Apps -> MCP -> Next) | ChatGPT (Authentication -> No authentication)",
-    "Controls:  [c] copy URL | [r] reveal URL | [Ctrl+C] unlatch and exit",
+    "Controls:  [c] copy URL | [r] reveal URL | [Ctrl+C] stop sharing this folder",
+    "Other permanent sessions stay active.",
   ].join(NEWLINE_CHAR);
 }
 

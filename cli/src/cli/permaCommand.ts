@@ -135,12 +135,7 @@ export async function runPermaCommand(
     resolvedConfig?: ResolvedDirpeekConfig,
   ): Promise<number> =>
     runLatchCommand({
-      command: {
-        kind: "latch",
-        ...(params.command.directory !== undefined
-          ? { directory: params.command.directory }
-          : {}),
-      },
+      command: { ...params.command, kind: "latch" },
       cwd: params.cwd,
       env: params.env,
       platform: params.platform,

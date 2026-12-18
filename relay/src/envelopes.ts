@@ -37,16 +37,16 @@ function isOptionalFiniteNumber(value: unknown): value is number | undefined {
   );
 }
 
+export function exceedsFrameLimit(message: string, maxBytes: number): boolean {
+  return message.length > maxBytes || textEncoder.encode(message).byteLength > maxBytes;
+}
+
 export function decodeBoundedWebSocketFrame(
   message: string | ArrayBuffer,
   maxBytes: number,
 ): DecodedFrameResult {
   if (typeof message === "string") {
-    if (message.length > maxBytes) {
-      return { status: "too_large" };
-    }
-    const encoded = textEncoder.encode(message);
-    if (encoded.byteLength > maxBytes) {
+    if (exceedsFrameLimit(message, maxBytes)) {
       return { status: "too_large" };
     }
     return { status: "ok", text: message };

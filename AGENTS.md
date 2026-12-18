@@ -4,7 +4,9 @@
 
 `dirpeek` is a lightweight, strictly read-only local-to-web folder bridge. Its built-in Cloudflare Worker and Durable Object WebSocket relay connect a local CLI to web AI clients. The goal is to eliminate Repomix context bloat and multi-turn usage waste through one-turn native MCP access, with a Phase 2 zero-JS HTML browser-agent view.
 
-The locked npm workspaces monorepo uses Node 20+, ESM, strict TypeScript and Vitest. At `v0.7.0`, `@dirpeek/shared` defines contracts, `@dirpeek/cli` runs the local dispatcher and security fence, and `@dirpeek/relay` provides the Worker and Hibernating Durable Object. All three transports (`serve`, `temp`, `perma`) share five bounded read-only tools (`tree`, `search`, `read_lines`, `git_diff`, `outline`) and masked terminal auditing. Kotlin, Java and C# are supported by `outline` and `read_lines` symbol selectors. Phase 2 `/view/` remains planned. Build `shared/` and `cli/` to `dist/` before checks that resolve package exports.
+The locked npm workspaces monorepo uses Node 20+, ESM, strict TypeScript and Vitest. At `v0.8.0`, `@dirpeek/shared` defines contracts, `@dirpeek/cli` runs the local dispatcher and security fence, and `@dirpeek/relay` provides the Worker and Hibernating Durable Object. All three transports (`serve`, `temp`, `perma`) expose six read-only tools (`tree`, `search`, `read_lines`, `git_diff`, `outline`, `workspaces`). Local dispatch uses masked terminal auditing. Kotlin, Java and C# are supported by `outline` and `read_lines` symbol selectors. Phase 2 `/view/` remains planned. Build `shared/` and `cli/` to `dist/` before checks that resolve package exports.
+
+In v0.8.0, each process owns one root. Multiple `perma` sessions can share a sticky URL. The relay answers `workspaces` directly and requires `workspace` on each file call when multiple roots are active. Operators [upgrading to v0.8.0](README.md#upgrading-to-v080) rebuild the CLI, run `dirpeek perma update` once for an existing managed Cloudflare Worker, restart sessions and refresh the MCP connector. The sticky URL and secret stay unchanged.
 
 ## Read-only invariant: non-negotiable
 

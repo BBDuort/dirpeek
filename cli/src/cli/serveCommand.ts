@@ -1,7 +1,5 @@
-import path from "node:path";
 import { RELAY_MCP_PATH_PREFIX } from "@dirpeek/shared";
-import { NEWLINE_CHAR, ROOT_RELATIVE_PATH } from "../constants.js";
-import { createMcpDispatcher } from "../mcp/dispatcher.js";
+import { NEWLINE_CHAR } from "../constants.js";
 import { LOCAL_MCP_LOOPBACK_HOST } from "../temp/constants.js";
 import { createLocalMcpHttpServer } from "../temp/server.js";
 import { copyTextToClipboard } from "./clipboard.js";
@@ -21,7 +19,6 @@ import {
   SERVE_BIND_HINT,
   SERVE_COPY_FAILED,
   SERVE_COPY_SUCCESS,
-  SERVE_DIRECTORY_ERROR,
   SERVE_PORT_BUSY_CODE,
   SERVE_PORT_DENIED_CODE,
   SERVE_STOPPED,
@@ -31,6 +28,7 @@ import { createServeRedactor, formatServeBanner } from "./serveFormat.js";
 import { resolveServeCredential } from "./serveToken.js";
 import { attachSessionHotkeys } from "./sessionHotkeys.js";
 import type { CliIo, ClipboardCopier, ServeCommandOptions, SignalRegistrar } from "./types.js";
+import { createDispatcherForTarget } from "./workspaceTarget.js";
 
 export interface RunServeCommandParams {
   readonly command: ServeCommandOptions;
@@ -55,10 +53,7 @@ function bindingError(error: NodeJS.ErrnoException, port: number): CliConfigErro
 
 export async function runServeCommand(params: RunServeCommandParams): Promise<number> {
   const { command, io, platform, env } = params;
-  const root = path.resolve(params.cwd, command.directory ?? ROOT_RELATIVE_PATH);
-  const dispatcher = await createMcpDispatcher(root).catch(() => {
-    throw new CliConfigError(SERVE_DIRECTORY_ERROR);
-  });
+  const dispatcher = await createDispatcherForTarget(params.cwd, command);
   const { token, filePath, isTokenCurrent } = await resolveServeCredential(params);
   const redact = createServeRedactor(token);
   const print = (line: string): void => {
@@ -126,6 +121,7 @@ export async function runServeCommand(params: RunServeCommandParams): Promise<nu
     if (copied !== undefined && !stopping) {
       print(formatServeBanner({
         root: dispatcher.canonicalRoot,
+        workspaceName: dispatcher.workspaceName,
         endpoint,
         maskedUrl,
         copied,

@@ -185,7 +185,7 @@ describe("dirpeek temp argument parsing and help", () => {
 
 describe("dirpeek temp end-to-end with real loopback HTTP server", () => {
   it("copies real URL, masks stdout by default, serves real MCP requests with safe audit logs, and cleans up on SIGINT", async () => {
-    const ws = await createTempWorkspace("dirpeek-temp-e2e-");
+    const ws = await createTempWorkspace(`dirpeek-temp-${SAMPLE_SESSION_TOKEN}-`);
     tempWorkspaces.push(ws);
     await writeWorkspaceFile(ws.root, "notes.txt", `${READABLE_CONTENT}${NEWLINE_CHAR}`);
     await writeWorkspaceFile(ws.root, ".env", `${SECRET_ENV_CONTENT}${NEWLINE_CHAR}`);
@@ -208,7 +208,7 @@ describe("dirpeek temp end-to-end with real loopback HTTP server", () => {
     const signalHolder: { trigger?: (signal: NodeJS.Signals) => void } = {};
     const captured = createCapturedIo(false);
 
-    const runPromise = runCli([COMMAND_TEMP, ws.root], {
+    const runPromise = runCli([COMMAND_TEMP, ws.root, "--name=Notes"], {
       io: captured.io,
       ensureCloudflared: async () => ({
         binaryPath: "/managed/cloudflared",
@@ -246,6 +246,7 @@ describe("dirpeek temp end-to-end with real loopback HTTP server", () => {
         params: {
           name: TOOL_READ_LINES,
           arguments: {
+            workspace: "notes",
             items: [{ path: "notes.txt", startLine: LINE_ONE, endLine: LINE_ONE }],
           },
         },
@@ -309,12 +310,15 @@ describe("dirpeek temp end-to-end with real loopback HTTP server", () => {
     const stdout = captured.getStdout();
     const stderr = captured.getStderr();
     expect(stdout).toContain(`${SAMPLE_TUNNEL_URL}/mcp/${TEMP_SESSION_TOKEN_PLACEHOLDER}`);
-    expect(stdout).toContain("tree, search, read_lines, git_diff, outline");
+    expect(stdout).toContain("Workspace: Notes");
+    expect(stdout).toContain("Tools:     tree, search, read_lines, git_diff, outline, workspaces");
     expect(stdout).toContain("Gemini");
     expect(stdout).toContain("ChatGPT");
     expect(stdout).toContain("No authentication");
     expect(stdout).toContain("[c] copy URL | [r] reveal URL | [Ctrl+C] stop and kill link");
     expect(stdout).toContain("Temporary link closed and unlatched cleanly.");
+    expect(stdout).toContain("closing temporary tunnel and unlatching");
+    expect(stdout).toContain(`dirpeek-temp-${MASKED_SECRET_DISPLAY}-`);
     expect(stdout).not.toContain(SAMPLE_SESSION_TOKEN);
     expect(stdout).not.toContain(READABLE_CONTENT);
     expect(stdout).not.toContain(SECRET_ENV_CONTENT);

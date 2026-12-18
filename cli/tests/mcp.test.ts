@@ -1,13 +1,16 @@
 import fs from "node:fs/promises";
 import {
+  ALLOWED_TOOL_NAMES,
   DEFAULT_RESPONSE_BYTE_BUDGET,
   INTERNAL_ERROR,
   INVALID_PARAMS,
   INVALID_REQUEST,
   JSON_RPC_VERSION,
   MAX_SEARCH_PATTERN_LENGTH,
+  MAX_WORKSPACE_NAME_LENGTH,
   MCP_PROTOCOL_VERSION,
   METHOD_NOT_FOUND,
+  WORKSPACE_NAME_PATTERN,
   type JsonRpcErrorResponse,
   type JsonRpcSuccessResponse,
   type McpInitializeResult,
@@ -22,6 +25,7 @@ import {
   ZERO,
 } from "../src/constants.js";
 import { createMcpDispatcher } from "../src/mcp/dispatcher.js";
+import * as gitRunner from "../src/tools/gitRunner.js";
 import {
   createTempWorkspace,
   initGitRepo,
@@ -60,7 +64,35 @@ async function makeWorkspace(): Promise<TempWorkspace> {
 }
 
 describe("MCP JSON-RPC dispatcher", () => {
-  it("handles initialize, notifications/initialized, ping, and exposes only the 5 read-only tools", async () => {
+  it("keeps local paths from git ls-files failures out of MCP results", async () => {
+    const ws = await makeWorkspace();
+    await initGitRepo(ws.root);
+    const dispatcher = await createMcpDispatcher(ws.root);
+    const runGitCommand = gitRunner.runGitCommand;
+    const git = vi.spyOn(gitRunner, "runGitCommand").mockImplementation(async (cwd, args) => {
+      if (args.includes("ls-files")) {
+        throw new Error(`fatal: failed to open ${cwd}`);
+      }
+      return runGitCommand(cwd, args);
+    });
+    try {
+      const response = await dispatcher.dispatch({
+        jsonrpc: JSON_RPC_VERSION,
+        id: "untracked",
+        method: "tools/call",
+        params: { name: "git_diff", arguments: {} },
+      });
+      expect(response).toMatchObject({
+        result: { isError: true, content: [{ type: "text", text: "git ls-files failed" }] },
+      });
+      const serializedRoot = JSON.stringify(dispatcher.canonicalRoot).slice(ONE, -ONE);
+      expect(JSON.stringify(response)).not.toContain(serializedRoot);
+    } finally {
+      git.mockRestore();
+    }
+  });
+
+  it("handles initialize, notifications/initialized, ping, and exposes only the six read-only tools", async () => {
     const ws = await makeWorkspace();
     await writeWorkspaceFile(ws.root, "hello.txt", "world\n");
     const dispatcher = await createMcpDispatcher(ws.root);
@@ -97,7 +129,7 @@ describe("MCP JSON-RPC dispatcher", () => {
     })) as JsonRpcSuccessResponse;
     const listResult = listResp.result as McpToolsListResult;
     const toolNames = listResult.tools.map((tool) => tool.name);
-    expect(toolNames).toEqual(["tree", "search", "read_lines", "git_diff", "outline"]);
+    expect(toolNames).toEqual(ALLOWED_TOOL_NAMES);
     expect(toolNames).not.toContain("write_file");
     expect(toolNames).not.toContain("exec");
     expect(toolNames).not.toContain("delete_file");
@@ -111,7 +143,7 @@ describe("MCP JSON-RPC dispatcher", () => {
     }
   });
 
-  it("dispatches tools/call for all 5 tools and surfaces security errors with isError=true", async () => {
+  it("dispatches tools/call for all five file tools and surfaces security errors with isError=true", async () => {
     const ws = await makeWorkspace();
     await initGitRepo(ws.root);
     await writeWorkspaceFile(ws.root, "src/main.ts", "export const greeting = 'hi';\n");
@@ -250,7 +282,25 @@ describe("MCP JSON-RPC dispatcher", () => {
       "read_lines",
       "git_diff",
       "outline",
+      "workspaces",
     ]);
+    for (const tool of listResult.tools) {
+      if (tool.name === "workspaces") {
+        expect(tool.description).toBe("List currently latched workspace names.");
+        expect(tool.inputSchema).toEqual({ type: "object", properties: {}, additionalProperties: false });
+      } else {
+        const selector = tool.inputSchema.properties.workspace;
+        expect(selector).toMatchObject({
+          type: "string", minLength: ONE, maxLength: MAX_WORKSPACE_NAME_LENGTH,
+          pattern: WORKSPACE_NAME_PATTERN,
+        });
+        const pattern = new RegExp(selector?.pattern ?? "");
+        expect("Api_v1.0-2").toMatch(pattern);
+        expect("bad/name").not.toMatch(pattern);
+        expect("").not.toMatch(pattern);
+        expect(tool.inputSchema.required ?? []).not.toContain("workspace");
+      }
+    }
 
     const treeDef = listResult.tools.find((tool) => tool.name === "tree");
     expect(treeDef?.inputSchema.properties["glob"]?.type).toBe("string");

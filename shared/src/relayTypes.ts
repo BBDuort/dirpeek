@@ -7,6 +7,13 @@ import {
 } from "./relayConstants.js";
 import type { JsonRpcRequest, JsonRpcResponse } from "./types.js";
 
+export interface RelayWorkspaceAttachment {
+  readonly sessionId: string;
+  readonly workspace: string;
+  readonly workspaceKey: string | null;
+  readonly explicit: boolean;
+}
+
 export interface RelayHealthResponse {
   ok: true;
 }

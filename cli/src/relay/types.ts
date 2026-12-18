@@ -7,6 +7,7 @@ export type RelayClientState =
   | "connected"
   | "reconnecting"
   | "replaced"
+  | "workspace_conflict"
   | "auth_failed"
   | "relay_not_found"
   | "stopped";
@@ -58,17 +59,20 @@ export interface RelayClientOptions {
   readonly relayUrl: string;
   readonly secret: string;
   readonly dispatcher: McpDispatcher;
+  readonly workspaceExplicit?: boolean;
   readonly sessionId?: string;
   readonly heartbeatIntervalMs?: number;
   readonly pongTimeoutMs?: number;
   readonly handshakeTimeoutMs?: number;
+  readonly confirmationTimeoutMs?: number;
   readonly maxPayloadBytes?: number;
   readonly closeTimeoutMs?: number;
   readonly backoff?: RelayBackoffConfig;
   readonly onStateChange?: (state: RelayClientState) => void;
-  readonly onConnected?: () => void;
+  readonly onConnected?: (workspaceName: string) => void;
   readonly onDisconnected?: (info: RelayCloseInfo) => void;
   readonly onReplaced?: (info: RelayCloseInfo) => void;
+  readonly onWorkspaceConflict?: (info: RelayCloseInfo) => void;
   readonly onAuthFailed?: (info: RelayAuthFailedInfo) => void;
   readonly onRelayNotFound?: (info: RelayNotFoundInfo) => void;
   readonly onReconnectScheduled?: (info: RelayReconnectInfo) => void;

@@ -9,6 +9,7 @@ import {
   COMMAND_SERVE,
   FLAG_HELP_LONG,
   FLAG_HELP_SHORT,
+  FLAG_NAME,
   FLAG_PORT,
   FLAG_PREFIX,
   FLAG_PUBLIC_URL,
@@ -30,6 +31,7 @@ import {
   SERVE_UNKNOWN_OPTION,
 } from "./serveConstants.js";
 import type { ParsedCliCommand } from "./types.js";
+import { isNameFlag, parseWorkspaceName } from "./workspaceArgs.js";
 
 function parsePort(value: string): number {
   const port = Number(value);
@@ -72,6 +74,7 @@ function normalizePublicUrl(value: string): string {
 
 export function parseServeArgs(args: readonly string[]): ParsedCliCommand {
   let directory: string | undefined;
+  let workspaceName: string | undefined;
   let port = LOCAL_MCP_EPHEMERAL_PORT;
   let publicUrl: string | undefined;
   let sticky = false;
@@ -83,7 +86,12 @@ export function parseServeArgs(args: readonly string[]): ParsedCliCommand {
     if (arg === FLAG_HELP_LONG || arg === FLAG_HELP_SHORT) {
       return { kind: "serve_help" };
     }
-    if (arg === FLAG_STICKY) {
+    if (isNameFlag(arg)) {
+      workspaceName = parseWorkspaceName(arg, args[index + ONE]);
+      if (arg === FLAG_NAME) {
+        index += ONE;
+      }
+    } else if (arg === FLAG_STICKY) {
       sticky = true;
     } else if (arg === FLAG_ROTATE) {
       rotate = true;
@@ -109,6 +117,7 @@ export function parseServeArgs(args: readonly string[]): ParsedCliCommand {
   }
   return {
     kind: COMMAND_SERVE,
+    ...(workspaceName !== undefined ? { workspaceName } : {}),
     ...(directory !== undefined ? { directory } : {}),
     ...(publicUrl !== undefined ? { publicUrl } : {}),
     port,

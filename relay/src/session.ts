@@ -1,14 +1,17 @@
 import {
   CORS_ALLOW_METHODS_MCP,
+  HEADER_DIRPEEK_ASSIGNED_WORKSPACE,
   HEADER_DIRPEEK_RECONNECT,
-  HEADER_DIRPEEK_SESSION_ID,
+  HEADER_DIRPEEK_WORKSPACE,
   HEADER_UPGRADE,
   HTTP_STATUS_BAD_REQUEST,
   HTTP_STATUS_GATEWAY_TIMEOUT,
   HTTP_STATUS_OK,
+  HTTP_STATUS_PAYLOAD_TOO_LARGE,
   HTTP_STATUS_SERVICE_UNAVAILABLE,
   INVALID_REQUEST,
-  MAX_RELAY_PAYLOAD_BYTES,
+  MAX_RELAY_FRAME_BYTES,
+  MCP_METHOD_TOOLS_CALL,
   PARSE_ERROR,
   RELAY_ENVELOPE_ERROR,
   RELAY_ENVELOPE_MCP_REQUEST,
@@ -20,7 +23,6 @@ import {
   RELAY_ROUTE_WS,
   RELAY_SECURITY_HEADERS,
   RELAY_TIMEOUT,
-  RELAY_WS_MAX_SESSION_ID_LENGTH,
   RELAY_WS_PING_MESSAGE,
   RELAY_WS_PONG_MESSAGE,
   RELAY_WS_RECONNECT_HEADER_VALUE,
@@ -40,21 +42,24 @@ import {
   ERROR_MESSAGE_FRAME_TOO_LARGE,
   ERROR_MESSAGE_INVALID_ENVELOPE,
   ERROR_MESSAGE_RELAY_TIMEOUT,
-  ERROR_MESSAGE_WORKSPACE_OFFLINE,
   HTTP_METHOD_GET,
   HTTP_METHOD_POST,
   HTTP_STATUS_SWITCHING_PROTOCOLS,
   ONE,
+  RELAY_WS_TAG_LEGACY,
+  WS_CLOSE_ABNORMAL,
   WS_READY_STATE_CLOSING,
   WS_READY_STATE_OPEN,
   ZERO,
 } from "./constants.js";
 import {
   decodeBoundedWebSocketFrame,
+  exceedsFrameLimit,
   parseClientRelayEnvelope,
   serializeRelayEnvelope,
 } from "./envelopes.js";
 import { parseAndValidateMcpRequest } from "./mcpPayload.js";
+import { SupersededSessions } from "./supersededSessions.js";
 import {
   createDarkNotFoundResponse,
   createMcpAcceptedResponse,
@@ -62,6 +67,7 @@ import {
   createMcpJsonRpcErrorResponse,
   createMethodNotAllowedResponse,
   createUpgradeRequiredResponse,
+  createWorkspaceOfflineResponse,
 } from "./responses.js";
 import type {
   RelayDurableObjectState,
@@ -69,61 +75,14 @@ import type {
   RelayTimerHandle,
   RelayWebSocket,
 } from "./types.js";
+import { assignWorkspace } from "./workspaceAssignment.js";
+import { routeWorkspaceRequest } from "./workspaceRouting.js";
+import { activeWorkspaces, readWorkspaceHeaders } from "./workspaceSockets.js";
 
-interface PendingRequest<TSocket extends RelayWebSocket> {
-  readonly requestId: string;
+interface PendingRequest {
   readonly rpcId: JsonRpcId;
-  readonly socket: TSocket;
   readonly timer: RelayTimerHandle;
   resolve(response: Response): void;
-}
-
-interface CliSessionAttachment {
-  readonly sessionId: string;
-}
-
-function readIncomingSessionId(request: Request): string | null {
-  const raw = request.headers.get(HEADER_DIRPEEK_SESSION_ID);
-  if (raw === null) {
-    return null;
-  }
-  const trimmed = raw.trim();
-  if (
-    trimmed.length === ZERO ||
-    trimmed.length > RELAY_WS_MAX_SESSION_ID_LENGTH
-  ) {
-    return null;
-  }
-  return trimmed;
-}
-
-function isReconnectHeaderSet(request: Request): boolean {
-  const raw = request.headers.get(HEADER_DIRPEEK_RECONNECT);
-  return raw !== null && raw.trim() === RELAY_WS_RECONNECT_HEADER_VALUE;
-}
-
-function readSocketSessionId(socket: RelayWebSocket): string | null {
-  if (typeof socket.deserializeAttachment !== "function") {
-    return null;
-  }
-  let raw: unknown;
-  try {
-    raw = socket.deserializeAttachment();
-  } catch {
-    return null;
-  }
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
-    return null;
-  }
-  const candidate = (raw as Record<string, unknown>)["sessionId"];
-  if (
-    typeof candidate !== "string" ||
-    candidate.length === ZERO ||
-    candidate.length > RELAY_WS_MAX_SESSION_ID_LENGTH
-  ) {
-    return null;
-  }
-  return candidate;
 }
 
 export function createCloudflareRuntime(): RelayRuntime<WebSocket> {
@@ -172,9 +131,9 @@ function mapRelayErrorStatus(code: number): number {
 export class RelaySession<TSocket extends RelayWebSocket = WebSocket> {
   private readonly ctx: RelayDurableObjectState<TSocket>;
   private readonly runtime: RelayRuntime<TSocket>;
-  private readonly pendingRequests = new Map<string, PendingRequest<TSocket>>();
+  private readonly pendingRequests = new WeakMap<TSocket, Map<string, PendingRequest>>();
   private readonly closedSockets = new WeakSet<TSocket>();
-  private activeSessionId: string | null = null;
+  private readonly superseded = new SupersededSessions();
 
   constructor(
     ctx: RelayDurableObjectState<TSocket>,
@@ -228,7 +187,7 @@ export class RelaySession<TSocket extends RelayWebSocket = WebSocket> {
 
     const decoded = decodeBoundedWebSocketFrame(
       message,
-      MAX_RELAY_PAYLOAD_BYTES,
+      MAX_RELAY_FRAME_BYTES,
     );
     if (decoded.status === "too_large") {
       this.sendRelayErrorFrame(
@@ -278,12 +237,10 @@ export class RelaySession<TSocket extends RelayWebSocket = WebSocket> {
         return;
 
       case RELAY_ENVELOPE_MCP_RESPONSE: {
-        const pending = this.pendingRequests.get(envelope.requestId);
-        if (pending === undefined || pending.socket !== ws) {
+        const pending = this.takePendingRequest(ws, envelope.requestId);
+        if (pending === undefined) {
           return;
         }
-        this.pendingRequests.delete(envelope.requestId);
-        clearTimeout(pending.timer);
         if (envelope.payload === null) {
           pending.resolve(createMcpAcceptedResponse());
           return;
@@ -298,12 +255,10 @@ export class RelaySession<TSocket extends RelayWebSocket = WebSocket> {
         if (envelope.requestId === undefined) {
           return;
         }
-        const pending = this.pendingRequests.get(envelope.requestId);
-        if (pending === undefined || pending.socket !== ws) {
+        const pending = this.takePendingRequest(ws, envelope.requestId);
+        if (pending === undefined) {
           return;
         }
-        this.pendingRequests.delete(envelope.requestId);
-        clearTimeout(pending.timer);
         pending.resolve(
           createMcpJsonRpcErrorResponse(
             pending.rpcId,
@@ -323,6 +278,18 @@ export class RelaySession<TSocket extends RelayWebSocket = WebSocket> {
     reason: string,
     _wasClean: boolean,
   ): Promise<void> {
+    if (code === WS_CLOSE_ABNORMAL) {
+      this.closeSocket(ws);
+      return;
+    }
+    this.closeSocket(ws, code, reason);
+  }
+
+  async webSocketError(ws: TSocket, _error: unknown): Promise<void> {
+    this.closeSocket(ws, WS_CLOSE_INTERNAL_ERROR);
+  }
+
+  private closeSocket(ws: TSocket, code?: number, reason?: string): void {
     this.closedSockets.add(ws);
     this.failPendingRequestsForSocket(ws);
     if (
@@ -337,110 +304,61 @@ export class RelaySession<TSocket extends RelayWebSocket = WebSocket> {
     }
   }
 
-  async webSocketError(ws: TSocket, _error: unknown): Promise<void> {
-    this.closedSockets.add(ws);
-    this.failPendingRequestsForSocket(ws);
-    try {
-      ws.close(WS_CLOSE_INTERNAL_ERROR);
-    } catch {
-      return;
+  private handleWebSocketUpgrade(request: Request): Response {
+    const incoming = readWorkspaceHeaders(
+      request.headers,
+      () => this.runtime.createRequestId(),
+    );
+    if (incoming === null) {
+      return new Response(null, {
+        status: HTTP_STATUS_BAD_REQUEST,
+        headers: RELAY_SECURITY_HEADERS,
+      });
     }
-  }
 
-  private getActiveSessionId(): string | null {
-    const activeSocket = this.getActiveCliSocket();
-    if (activeSocket !== null) {
-      const attachedSessionId = readSocketSessionId(activeSocket);
-      if (attachedSessionId !== null) {
-        this.activeSessionId = attachedSessionId;
-        return attachedSessionId;
-      }
-    }
-    return this.activeSessionId;
-  }
-
-  private rejectStaleReconnect(): Response {
+    const reconnect =
+      request.headers.get(HEADER_DIRPEEK_RECONNECT) === RELAY_WS_RECONNECT_HEADER_VALUE;
+    const legacy = !request.headers.has(HEADER_DIRPEEK_WORKSPACE);
+    const assignment = assignWorkspace(
+      activeWorkspaces(this.ctx, this.closedSockets),
+      incoming,
+      reconnect,
+      this.superseded,
+      legacy ? new Set(this.ctx.getWebSockets(RELAY_WS_TAG_LEGACY)) : undefined,
+    );
     const [clientSocket, serverSocket] = this.runtime.createWebSocketPair();
-    this.ctx.acceptWebSocket(serverSocket, []);
-    this.closedSockets.add(serverSocket);
+    if (!assignment.accepted) {
+      this.ctx.acceptWebSocket(serverSocket, []);
+      this.closeSocket(serverSocket, assignment.code, assignment.reason);
+      return this.runtime.createUpgradeResponse(clientSocket, { ...RELAY_SECURITY_HEADERS });
+    }
+
+    const tags = legacy ? [RELAY_WS_TAG_CLI, RELAY_WS_TAG_LEGACY] : [RELAY_WS_TAG_CLI];
+    this.ctx.acceptWebSocket(serverSocket, tags);
     try {
-      serverSocket.close(
+      serverSocket.serializeAttachment({
+        ...incoming,
+        workspace: assignment.workspace,
+      });
+    } catch {
+      this.closeSocket(serverSocket, WS_CLOSE_INTERNAL_ERROR);
+      return this.runtime.createUpgradeResponse(clientSocket, { ...RELAY_SECURITY_HEADERS });
+    }
+    if (assignment.replace !== undefined) {
+      const previous = assignment.replace;
+      if (previous.workspaceKey !== null && previous.sessionId !== incoming.sessionId) {
+        this.superseded.remember(previous.workspaceKey, previous.sessionId);
+      }
+      this.closeSocket(
+        previous.socket,
         WS_CLOSE_REPLACED_BY_NEW_SESSION,
         WS_CLOSE_REASON_REPLACED,
       );
-    } catch {
-      return this.runtime.createUpgradeResponse(clientSocket, {
-        ...RELAY_SECURITY_HEADERS,
-      });
     }
     return this.runtime.createUpgradeResponse(clientSocket, {
       ...RELAY_SECURITY_HEADERS,
+      [HEADER_DIRPEEK_ASSIGNED_WORKSPACE]: assignment.workspace,
     });
-  }
-
-  private handleWebSocketUpgrade(request: Request): Response {
-    const incomingSessionId = readIncomingSessionId(request);
-    const isReconnect = isReconnectHeaderSet(request);
-    const currentSessionId = this.getActiveSessionId();
-
-    if (
-      isReconnect &&
-      currentSessionId !== null &&
-      incomingSessionId !== currentSessionId
-    ) {
-      return this.rejectStaleReconnect();
-    }
-
-    const existingSockets = this.ctx.getWebSockets(RELAY_WS_TAG_CLI);
-    for (const oldSocket of existingSockets) {
-      this.closedSockets.add(oldSocket);
-      this.failPendingRequestsForSocket(oldSocket);
-      try {
-        oldSocket.close(
-          WS_CLOSE_REPLACED_BY_NEW_SESSION,
-          WS_CLOSE_REASON_REPLACED,
-        );
-      } catch {
-        continue;
-      }
-    }
-
-    this.failAllPendingRequests();
-
-    const [clientSocket, serverSocket] = this.runtime.createWebSocketPair();
-    this.ctx.acceptWebSocket(serverSocket, [RELAY_WS_TAG_CLI]);
-    const effectiveSessionId =
-      incomingSessionId ?? this.runtime.createRequestId();
-    const attachment: CliSessionAttachment = {
-      sessionId: effectiveSessionId,
-    };
-    if (typeof serverSocket.serializeAttachment === "function") {
-      try {
-        serverSocket.serializeAttachment(attachment);
-      } catch {
-        this.activeSessionId = effectiveSessionId;
-      }
-    }
-    this.activeSessionId = effectiveSessionId;
-
-    return this.runtime.createUpgradeResponse(clientSocket, {
-      ...RELAY_SECURITY_HEADERS,
-    });
-  }
-
-  private getActiveCliSocket(): TSocket | null {
-    const sockets = this.ctx.getWebSockets(RELAY_WS_TAG_CLI);
-    for (let index = sockets.length - ONE; index >= ZERO; index -= ONE) {
-      const candidate = sockets[index];
-      if (
-        candidate !== undefined &&
-        !this.closedSockets.has(candidate) &&
-        candidate.readyState === WS_READY_STATE_OPEN
-      ) {
-        return candidate;
-      }
-    }
-    return null;
   }
 
   private async handleMcpRequest(request: Request): Promise<Response> {
@@ -449,48 +367,51 @@ export class RelaySession<TSocket extends RelayWebSocket = WebSocket> {
       return parsed.response;
     }
 
-    const activeSocket = this.getActiveCliSocket();
-    if (activeSocket === null) {
-      return createMcpJsonRpcErrorResponse(
-        parsed.request.id ?? null,
-        WORKSPACE_OFFLINE,
-        ERROR_MESSAGE_WORKSPACE_OFFLINE,
-        HTTP_STATUS_SERVICE_UNAVAILABLE,
-      );
+    const route = routeWorkspaceRequest(
+      parsed.request,
+      activeWorkspaces(this.ctx, this.closedSockets),
+    );
+    if ("response" in route) {
+      return route.response;
     }
-
+    const { socket, request: payload } = route;
     const requestId = this.runtime.createRequestId();
     const envelope: RelayRequestEnvelope = {
       type: RELAY_ENVELOPE_MCP_REQUEST,
       requestId,
-      payload: parsed.request,
+      payload,
     };
     const serialized = serializeRelayEnvelope(envelope);
+    if (exceedsFrameLimit(serialized, MAX_RELAY_FRAME_BYTES)) {
+      return payload.id === undefined
+        ? createMcpAcceptedResponse()
+        : createMcpJsonRpcErrorResponse(
+            payload.id,
+            INVALID_REQUEST,
+            ERROR_MESSAGE_FRAME_TOO_LARGE,
+            HTTP_STATUS_PAYLOAD_TOO_LARGE,
+          );
+    }
 
-    if (parsed.request.id === undefined) {
+    if (payload.id === undefined) {
       try {
-        activeSocket.send(serialized);
+        socket.send(serialized);
       } catch {
-        this.closedSockets.add(activeSocket);
-        this.failPendingRequestsForSocket(activeSocket);
-        return createMcpJsonRpcErrorResponse(
-          null,
-          WORKSPACE_OFFLINE,
-          ERROR_MESSAGE_WORKSPACE_OFFLINE,
-          HTTP_STATUS_SERVICE_UNAVAILABLE,
-        );
+        this.closeSocket(socket, WS_CLOSE_INTERNAL_ERROR);
+        if (payload.method !== MCP_METHOD_TOOLS_CALL) {
+          return createWorkspaceOfflineResponse(null);
+        }
       }
       return createMcpAcceptedResponse();
     }
 
-    const rpcId = parsed.request.id;
+    const rpcId = payload.id;
     return new Promise<Response>((resolve) => {
       const timer = setTimeout(() => {
-        const current = this.pendingRequests.get(requestId);
+        const current = this.takePendingRequest(socket, requestId);
         if (current === undefined) {
           return;
         }
-        this.pendingRequests.delete(requestId);
         current.resolve(
           createMcpJsonRpcErrorResponse(
             current.rpcId,
@@ -501,68 +422,43 @@ export class RelaySession<TSocket extends RelayWebSocket = WebSocket> {
         );
       }, RELAY_REQUEST_TIMEOUT_MS);
 
-      this.pendingRequests.set(requestId, {
-        requestId,
-        rpcId,
-        socket: activeSocket,
-        timer,
-        resolve,
-      });
+      let requests = this.pendingRequests.get(socket);
+      if (!requests) {
+        requests = new Map();
+        this.pendingRequests.set(socket, requests);
+      }
+      requests.set(requestId, { rpcId, timer, resolve });
 
       try {
-        activeSocket.send(serialized);
+        socket.send(serialized);
       } catch {
-        const current = this.pendingRequests.get(requestId);
-        if (current !== undefined) {
-          this.pendingRequests.delete(requestId);
-          clearTimeout(current.timer);
-          current.resolve(
-            createMcpJsonRpcErrorResponse(
-              current.rpcId,
-              WORKSPACE_OFFLINE,
-              ERROR_MESSAGE_WORKSPACE_OFFLINE,
-              HTTP_STATUS_SERVICE_UNAVAILABLE,
-            ),
-          );
-        }
-        this.closedSockets.add(activeSocket);
-        this.failPendingRequestsForSocket(activeSocket);
+        this.closeSocket(socket, WS_CLOSE_INTERNAL_ERROR);
       }
     });
   }
 
-  private failPendingRequestsForSocket(socket: TSocket): void {
-    const entries = Array.from(this.pendingRequests.values());
-    for (const entry of entries) {
-      if (entry.socket !== socket) {
-        continue;
-      }
-      this.pendingRequests.delete(entry.requestId);
-      clearTimeout(entry.timer);
-      entry.resolve(
-        createMcpJsonRpcErrorResponse(
-          entry.rpcId,
-          WORKSPACE_OFFLINE,
-          ERROR_MESSAGE_WORKSPACE_OFFLINE,
-          HTTP_STATUS_SERVICE_UNAVAILABLE,
-        ),
-      );
+  private takePendingRequest(
+    socket: TSocket,
+    requestId: string,
+  ): PendingRequest | undefined {
+    const requests = this.pendingRequests.get(socket);
+    const pending = requests?.get(requestId);
+    if (pending) {
+      requests?.delete(requestId);
+      clearTimeout(pending.timer);
     }
+    return pending;
   }
 
-  private failAllPendingRequests(): void {
-    const entries = Array.from(this.pendingRequests.values());
-    for (const entry of entries) {
-      this.pendingRequests.delete(entry.requestId);
+  private failPendingRequestsForSocket(socket: TSocket): void {
+    const requests = this.pendingRequests.get(socket);
+    if (!requests) {
+      return;
+    }
+    this.pendingRequests.delete(socket);
+    for (const entry of requests.values()) {
       clearTimeout(entry.timer);
-      entry.resolve(
-        createMcpJsonRpcErrorResponse(
-          entry.rpcId,
-          WORKSPACE_OFFLINE,
-          ERROR_MESSAGE_WORKSPACE_OFFLINE,
-          HTTP_STATUS_SERVICE_UNAVAILABLE,
-        ),
-      );
+      entry.resolve(createWorkspaceOfflineResponse(entry.rpcId));
     }
   }
 

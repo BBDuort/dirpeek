@@ -19,6 +19,7 @@ import {
   MAX_TREE_GIT_STATUS_ENTRIES,
   READ_ONLY_TOOL_ANNOTATIONS,
   TOOL_GIT_DIFF,
+  TOOL_NAME_WORKSPACES,
   TOOL_OUTLINE,
   TOOL_READ_LINES,
   TOOL_SEARCH,
@@ -41,7 +42,7 @@ import {
 
 const ZERO = 0;
 const ONE = 1;
-const EXPECTED_TOOL_COUNT = 5;
+const EXPECTED_TOOL_COUNT = 6;
 const EXPECTED_RECENT_COMMITS_CAP = 5;
 const SAMPLE_ENTRY_COUNT = 2;
 const SAMPLE_BYTE_LENGTH = 128;
@@ -66,7 +67,7 @@ describe("tool contracts", () => {
     expect(tool.annotations).toBe(READ_ONLY_TOOL_ANNOTATIONS);
   });
 
-  it("preserves the exact 5 strictly read-only MCP tool names and positive metadata caps", () => {
+  it("preserves the exact six strictly read-only MCP tool names and positive metadata caps", () => {
     expect(ALLOWED_TOOL_NAMES).toHaveLength(EXPECTED_TOOL_COUNT);
     expect(ALLOWED_TOOL_NAMES).toEqual([
       TOOL_TREE,
@@ -74,6 +75,7 @@ describe("tool contracts", () => {
       TOOL_READ_LINES,
       TOOL_GIT_DIFF,
       TOOL_OUTLINE,
+      TOOL_NAME_WORKSPACES,
     ]);
     expect(MAX_TREE_GIT_RECENT_COMMITS).toBe(EXPECTED_RECENT_COMMITS_CAP);
     expect(MAX_TREE_GIT_STATUS_ENTRIES).toBeGreaterThan(ZERO);

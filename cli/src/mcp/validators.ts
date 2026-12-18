@@ -8,11 +8,14 @@ import {
   MAX_SEARCH_PATTERN_LENGTH,
   MAX_TREE_DEPTH,
   MAX_TREE_ENTRIES,
+  normalizeWorkspaceLookupKey,
+  TOOL_ARG_WORKSPACE,
   TOOL_GIT_DIFF,
   TOOL_OUTLINE,
   TOOL_READ_LINES,
   TOOL_SEARCH,
   TOOL_TREE,
+  validateWorkspaceName,
   type GitDiffToolInput,
   type OutlineToolInput,
   type ReadLinesItemInput,
@@ -32,8 +35,9 @@ import {
   MIN_TREE_DEPTH,
   MIN_TREE_ENTRIES,
   ONE,
+  ZERO,
 } from "../constants.js";
-import { InvalidParamsError } from "../errors.js";
+import { InvalidParamsError, ToolExecutionError } from "../errors.js";
 import { validateGitDiffRefs } from "../tools/gitRunner.js";
 import { validateGlobPattern } from "../tools/glob.js";
 import { validateSymbolSelector } from "../tools/readSymbols.js";
@@ -52,6 +56,38 @@ function assertAllowedKeys(
       throw new InvalidParamsError(`Unknown parameter "${key}" in ${context}`);
     }
   }
+}
+
+export function validateWorkspacesInput(rawArgs: unknown): void {
+  if (rawArgs !== undefined && (!isPlainRecord(rawArgs) || Object.keys(rawArgs).length !== ZERO)) {
+    throw new InvalidParamsError("Invalid params");
+  }
+}
+
+function fileToolArguments(
+  args: unknown,
+  tool: ToolName,
+  workspaceName?: string,
+): Record<string, unknown> {
+  if (!isPlainRecord(args)) {
+    throw new InvalidParamsError(`${tool} arguments must be an object`);
+  }
+  if (!Object.hasOwn(args, TOOL_ARG_WORKSPACE)) {
+    return args;
+  }
+  const { [TOOL_ARG_WORKSPACE]: name, ...input } = args;
+  if (!validateWorkspaceName(name)) {
+    throw new InvalidParamsError("Invalid params");
+  }
+  if (
+    workspaceName !== undefined &&
+    normalizeWorkspaceLookupKey(name) !== normalizeWorkspaceLookupKey(workspaceName)
+  ) {
+    throw new ToolExecutionError(
+      `Workspace "${name}" is not latched. Active workspaces: ${workspaceName}.`,
+    );
+  }
+  return input;
 }
 
 function readOptionalString(
@@ -149,13 +185,11 @@ export function assertValidToolName(name: unknown): ToolName {
   return name as ToolName;
 }
 
-export function validateTreeInput(rawArgs: unknown): TreeToolInput {
-  if (rawArgs === undefined) {
+export function validateTreeInput(args: unknown, workspaceName?: string): TreeToolInput {
+  if (args === undefined) {
     return {};
   }
-  if (!isPlainRecord(rawArgs)) {
-    throw new InvalidParamsError("tree arguments must be an object");
-  }
+  const rawArgs = fileToolArguments(args, TOOL_TREE, workspaceName);
   assertAllowedKeys(rawArgs, TREE_KEYS, TOOL_TREE);
   const subpath = readOptionalString(rawArgs, "subpath", TOOL_TREE);
   const glob = readOptionalString(rawArgs, "glob", TOOL_TREE);
@@ -188,10 +222,8 @@ export function validateTreeInput(rawArgs: unknown): TreeToolInput {
   };
 }
 
-export function validateSearchInput(rawArgs: unknown): SearchToolInput {
-  if (!isPlainRecord(rawArgs)) {
-    throw new InvalidParamsError("search arguments must be an object");
-  }
+export function validateSearchInput(args: unknown, workspaceName?: string): SearchToolInput {
+  const rawArgs = fileToolArguments(args, TOOL_SEARCH, workspaceName);
   assertAllowedKeys(rawArgs, SEARCH_KEYS, TOOL_SEARCH);
   const pattern = readRequiredNonEmptyString(rawArgs, "pattern", TOOL_SEARCH);
   if (pattern.length > MAX_SEARCH_PATTERN_LENGTH) {
@@ -240,10 +272,8 @@ export function validateSearchInput(rawArgs: unknown): SearchToolInput {
   };
 }
 
-export function validateReadLinesInput(rawArgs: unknown): ReadLinesToolInput {
-  if (!isPlainRecord(rawArgs)) {
-    throw new InvalidParamsError("read_lines arguments must be an object");
-  }
+export function validateReadLinesInput(args: unknown, workspaceName?: string): ReadLinesToolInput {
+  const rawArgs = fileToolArguments(args, TOOL_READ_LINES, workspaceName);
   assertAllowedKeys(rawArgs, READ_LINES_KEYS, TOOL_READ_LINES);
   const lineNumbers = readOptionalBoolean(rawArgs, "lineNumbers", TOOL_READ_LINES);
   const rawItems = rawArgs["items"];
@@ -297,13 +327,11 @@ export function validateReadLinesInput(rawArgs: unknown): ReadLinesToolInput {
   return { items: validatedItems, ...(lineNumbers !== undefined ? { lineNumbers } : {}) };
 }
 
-export function validateGitDiffInput(rawArgs: unknown): GitDiffToolInput {
-  if (rawArgs === undefined) {
+export function validateGitDiffInput(args: unknown, workspaceName?: string): GitDiffToolInput {
+  if (args === undefined) {
     return {};
   }
-  if (!isPlainRecord(rawArgs)) {
-    throw new InvalidParamsError("git_diff arguments must be an object");
-  }
+  const rawArgs = fileToolArguments(args, TOOL_GIT_DIFF, workspaceName);
   assertAllowedKeys(rawArgs, GIT_DIFF_KEYS, TOOL_GIT_DIFF);
 
   const staged = readOptionalBoolean(rawArgs, "staged", TOOL_GIT_DIFF);
@@ -347,13 +375,11 @@ export function validateGitDiffInput(rawArgs: unknown): GitDiffToolInput {
   };
 }
 
-export function validateOutlineInput(rawArgs: unknown): OutlineToolInput {
-  if (rawArgs === undefined) {
+export function validateOutlineInput(args: unknown, workspaceName?: string): OutlineToolInput {
+  if (args === undefined) {
     return {};
   }
-  if (!isPlainRecord(rawArgs)) {
-    throw new InvalidParamsError("outline arguments must be an object");
-  }
+  const rawArgs = fileToolArguments(args, TOOL_OUTLINE, workspaceName);
   assertAllowedKeys(rawArgs, OUTLINE_KEYS, TOOL_OUTLINE);
 
   const subpath = readOptionalString(rawArgs, "subpath", TOOL_OUTLINE);

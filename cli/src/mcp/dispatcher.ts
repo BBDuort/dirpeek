@@ -1,3 +1,4 @@
+import path from "node:path";
 import {
   INTERNAL_ERROR,
   INVALID_PARAMS,
@@ -10,13 +11,16 @@ import {
   MCP_METHOD_TOOLS_LIST,
   MCP_PROTOCOL_VERSION,
   METHOD_NOT_FOUND,
+  sanitizeWorkspaceName,
   SERVER_NAME,
   SERVER_VERSION,
   TOOL_GIT_DIFF,
+  TOOL_NAME_WORKSPACES,
   TOOL_OUTLINE,
   TOOL_READ_LINES,
   TOOL_SEARCH,
   TOOL_TREE,
+  validateWorkspaceName,
   type JsonRpcErrorResponse,
   type JsonRpcId,
   type JsonRpcRequest,
@@ -48,10 +52,12 @@ import {
   validateReadLinesInput,
   validateSearchInput,
   validateTreeInput,
+  validateWorkspacesInput,
 } from "./schemas.js";
 
 export interface McpDispatcher {
   readonly canonicalRoot: string;
+  readonly workspaceName: string;
   dispatch(rawRequest: unknown): Promise<JsonRpcResponse | null>;
 }
 
@@ -145,6 +151,7 @@ function parseJsonRpcRequest(rawRequest: unknown): JsonRpcRequest {
 
 async function handleToolsCall(
   fence: WorkspaceFence,
+  workspaceName: string,
   params: Record<string, unknown> | undefined,
 ): Promise<McpToolCallResult> {
   if (!isPlainRecord(params)) {
@@ -156,30 +163,33 @@ async function handleToolsCall(
 
   try {
     switch (toolName) {
+      case TOOL_NAME_WORKSPACES:
+        validateWorkspacesInput(rawArguments);
+        return makeToolSuccessResult(`${TOOL_NAME_WORKSPACES} (${ONE}):\n${workspaceName}`);
       case TOOL_TREE: {
-        const input = validateTreeInput(rawArguments);
+        const input = validateTreeInput(rawArguments, workspaceName);
         const result = await executeTreeTool(fence, input);
         return makeToolSuccessResult(presentTree(result));
       }
       case TOOL_SEARCH: {
-        const input = validateSearchInput(rawArguments);
+        const input = validateSearchInput(rawArguments, workspaceName);
         const result = await executeSearchTool(fence, input);
         return makeToolSuccessResult(presentSearch(result));
       }
       case TOOL_READ_LINES: {
-        const input = validateReadLinesInput(rawArguments);
+        const input = validateReadLinesInput(rawArguments, workspaceName);
         const result = await executeReadLinesTool(fence, input);
         const text = presentReadLines(result);
         const allFailed = result.remainingItems === ZERO && result.items.every(item => item.error !== undefined);
         return allFailed ? makeToolErrorResult(text) : makeToolSuccessResult(text);
       }
       case TOOL_GIT_DIFF: {
-        const input = validateGitDiffInput(rawArguments);
+        const input = validateGitDiffInput(rawArguments, workspaceName);
         const result = await executeGitDiffTool(fence, input);
         return makeToolSuccessResult(presentGitDiff(result, input.maxBytes));
       }
       case TOOL_OUTLINE: {
-        const input = validateOutlineInput(rawArguments);
+        const input = validateOutlineInput(rawArguments, workspaceName);
         const result = await executeOutlineTool(fence, input);
         return makeToolSuccessResult(presentOutline(result));
       }
@@ -192,10 +202,18 @@ async function handleToolsCall(
   }
 }
 
-export async function createMcpDispatcher(workspaceRoot: string): Promise<McpDispatcher> {
+export async function createMcpDispatcher(
+  workspaceRoot: string,
+  options: { readonly workspaceName?: string } = {},
+): Promise<McpDispatcher> {
+  if (options.workspaceName !== undefined && !validateWorkspaceName(options.workspaceName)) {
+    throw new InvalidParamsError("Invalid workspace name");
+  }
   const fence = await createWorkspaceFence(workspaceRoot);
+  const workspaceName = options.workspaceName ?? sanitizeWorkspaceName(path.basename(fence.canonicalRoot));
 
   return {
+    workspaceName,
     canonicalRoot: fence.canonicalRoot,
     async dispatch(rawRequest: unknown): Promise<JsonRpcResponse | null> {
       const candidateId =
@@ -244,7 +262,7 @@ export async function createMcpDispatcher(workspaceRoot: string): Promise<McpDis
           }
 
           case MCP_METHOD_TOOLS_CALL: {
-            const callResult = await handleToolsCall(fence, request.params);
+            const callResult = await handleToolsCall(fence, workspaceName, request.params);
             return isNotification ? null : makeSuccessResponse(responseId, callResult);
           }
 

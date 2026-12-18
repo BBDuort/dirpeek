@@ -4,8 +4,12 @@ import { afterEach, describe, expect, it } from "vitest";
 import { WebSocketServer, type RawData, type WebSocket } from "ws";
 import {
   AUTH_BEARER_PREFIX,
+  HEADER_DIRPEEK_ASSIGNED_WORKSPACE,
   HEADER_DIRPEEK_RECONNECT,
   HEADER_DIRPEEK_SESSION_ID,
+  HEADER_DIRPEEK_WORKSPACE,
+  HEADER_DIRPEEK_WORKSPACE_EXPLICIT,
+  HEADER_DIRPEEK_WORKSPACE_KEY,
   HTTP_STATUS_NOT_FOUND,
   HTTP_STATUS_SERVICE_UNAVAILABLE,
   HTTP_STATUS_UNAUTHORIZED,
@@ -80,7 +84,7 @@ const RPC_ID_TWO = 2;
 const RPC_ID_THREE = 3;
 const RPC_ID_FOUR = 4;
 const RPC_ID_FIVE = 5;
-const EXPECTED_TOOL_COUNT = 5;
+const EXPECTED_TOOL_COUNT = 6;
 const FAST_HEARTBEAT_MS = 35;
 const SLOW_HEARTBEAT_MS = 60000;
 const FAST_RECONNECT_INITIAL_MS = 25;
@@ -118,6 +122,7 @@ const SESSION_ID_HEADER_LOWER = HEADER_DIRPEEK_SESSION_ID.toLowerCase();
 const RECONNECT_HEADER_LOWER = HEADER_DIRPEEK_RECONNECT.toLowerCase();
 
 interface CapturedConnection {
+  readonly headers: IncomingMessage["headers"];
   readonly socket: WebSocket;
   readonly url: string;
   readonly authorization: string | undefined;
@@ -176,8 +181,9 @@ async function waitForCondition(
   }
 }
 
-async function startLocalRelayServer(): Promise<LocalRelayServer> {
+async function startLocalRelayServer(assignment?: string, autoPong = true): Promise<LocalRelayServer> {
   const wss = new WebSocketServer({
+    autoPong,
     host: LOCALHOST_HOST,
     port: EPHEMERAL_PORT,
   });
@@ -190,6 +196,12 @@ async function startLocalRelayServer(): Promise<LocalRelayServer> {
   const address = wss.address() as AddressInfo;
   const httpBaseUrl = `http://${LOCALHOST_HOST}:${address.port}`;
   const connections: CapturedConnection[] = [];
+
+  if (assignment !== undefined) {
+    wss.on("headers", (headers) => {
+      headers.push(`${HEADER_DIRPEEK_ASSIGNED_WORKSPACE}: ${assignment}`);
+    });
+  }
 
   wss.on("connection", (socket: WebSocket, request: IncomingMessage) => {
     const messages: string[] = [];
@@ -217,6 +229,7 @@ async function startLocalRelayServer(): Promise<LocalRelayServer> {
     });
 
     const captured: CapturedConnection = {
+      headers: request.headers,
       socket,
       url: request.url ?? "",
       authorization: request.headers.authorization,
@@ -817,6 +830,7 @@ describe("outbound WebSocket relay client", () => {
     const server = await startLocalRelayServer();
     const throwingDispatcher: McpDispatcher = {
       canonicalRoot: "/virtual",
+      workspaceName: "virtual",
       async dispatch(rawRequest: unknown) {
         const request = rawRequest as JsonRpcRequest;
         if (request.method === "explode") {
@@ -1056,11 +1070,14 @@ describe("outbound WebSocket relay client", () => {
     });
   });
 
-  it("sends session-id on fresh latch and sets reconnect header with same session-id only after initial open", async () => {
-    const server = await startLocalRelayServer();
+  it.each(["App-2", "invalid name"])("reuses the session and only valid assignments on reconnect (%s)", async (assignment) => {
+    const server = await startLocalRelayServer(assignment);
     const dispatcher = await createTestDispatcher();
+    const expected = assignment === "App-2" ? assignment : dispatcher.workspaceName;
+    const connected: string[] = [];
 
     const client = createRelayClient({
+      onConnected: (name) => connected.push(name),
       relayUrl: server.httpBaseUrl,
       secret: TEST_SECRET,
       dispatcher,
@@ -1078,6 +1095,9 @@ describe("outbound WebSocket relay client", () => {
     await waitForCondition(() => client.getState() === "connected");
     expect(firstConn.sessionId).toBeTruthy();
     expect(firstConn.reconnect).toBeUndefined();
+    expect(firstConn.headers[HEADER_DIRPEEK_WORKSPACE.toLowerCase()]).toBe(dispatcher.workspaceName);
+    expect(firstConn.headers[HEADER_DIRPEEK_WORKSPACE_EXPLICIT.toLowerCase()]).toBeUndefined();
+    expect(connected).toEqual([expected]);
 
     firstConn.socket.close(WS_CLOSE_INTERNAL_ERROR, "Sleep drop");
 
@@ -1085,6 +1105,39 @@ describe("outbound WebSocket relay client", () => {
     await waitForCondition(() => client.getState() === "connected");
     expect(secondConn.sessionId).toBe(firstConn.sessionId);
     expect(secondConn.reconnect).toBe(RELAY_WS_RECONNECT_HEADER_VALUE);
+    expect(secondConn.headers[HEADER_DIRPEEK_WORKSPACE.toLowerCase()]).toBe(expected);
+    expect(secondConn.headers[HEADER_DIRPEEK_WORKSPACE_KEY.toLowerCase()]).toBe(
+      firstConn.headers[HEADER_DIRPEEK_WORKSPACE_KEY.toLowerCase()],
+    );
+    expect(secondConn.headers[HEADER_DIRPEEK_WORKSPACE_EXPLICIT.toLowerCase()]).toBeUndefined();
+    expect(connected).toEqual([expected, expected]);
+  });
+
+  it("retries a headerless upgrade if only application pongs arrive", async () => {
+    const server = await startLocalRelayServer(undefined, false);
+    const connected: string[] = [];
+    const client = createRelayClient({
+      relayUrl: server.httpBaseUrl,
+      secret: TEST_SECRET,
+      dispatcher: await createTestDispatcher(),
+      heartbeatIntervalMs: SLOW_HEARTBEAT_MS,
+      confirmationTimeoutMs: FAST_HANDSHAKE_TIMEOUT_MS,
+      backoff: { initialDelayMs: FAST_RECONNECT_INITIAL_MS, jitterRatio: ZERO_JITTER },
+      onConnected: (name) => connected.push(name),
+    });
+    activeClients.push(client);
+    client.start();
+    const first = await server.waitForConnection(ZERO);
+    first.socket.send(RELAY_WS_PONG_MESSAGE);
+    const retry = await server.waitForConnection(ONE);
+    expect(connected).toEqual([]);
+    expect(retry.sessionId).toBe(first.sessionId);
+    expect(retry.reconnect).toBeUndefined();
+    retry.socket.pong();
+    await waitForCondition(() => client.getState() === "connected");
+    await delay(NO_ACTIVITY_WAIT_MS);
+    expect(connected).toHaveLength(ONE);
+    expect(client.getState()).toBe("connected");
   });
 
   it("terminates stale sockets on missed heartbeat pong deadline and reconnects automatically", async () => {

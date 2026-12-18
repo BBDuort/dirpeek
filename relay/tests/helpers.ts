@@ -7,6 +7,9 @@ import {
   HEADER_CONTENT_TYPE,
   HEADER_DIRPEEK_RECONNECT,
   HEADER_DIRPEEK_SESSION_ID,
+  HEADER_DIRPEEK_WORKSPACE,
+  HEADER_DIRPEEK_WORKSPACE_EXPLICIT,
+  HEADER_DIRPEEK_WORKSPACE_KEY,
   HEADER_UPGRADE,
   HEADER_X_ROBOTS_TAG,
   RELAY_DO_SINGLETON_NAME,
@@ -14,6 +17,7 @@ import {
   RELAY_ROUTE_WS,
   RELAY_SECRET_ENV_VAR,
   RELAY_WS_RECONNECT_HEADER_VALUE,
+  RELAY_WS_WORKSPACE_EXPLICIT_HEADER_VALUE,
   WEBSOCKET_UPGRADE_VALUE,
   X_ROBOTS_TAG_NOINDEX,
 } from "@dirpeek/shared";
@@ -177,6 +181,9 @@ export interface ConnectCliOptions {
   readonly secret?: string;
   readonly sessionId?: string;
   readonly reconnect?: boolean;
+  readonly workspace?: string;
+  readonly workspaceKey?: string;
+  readonly explicit?: boolean;
 }
 
 export interface RelayTestHarness {
@@ -290,6 +297,7 @@ export function createRelayHarness(
           ? { secret: secretOrOptions }
           : (secretOrOptions ?? {});
       const authSecret = normalizedOptions.secret ?? secret ?? TEST_SECRET;
+      const { workspace, workspaceKey, explicit } = normalizedOptions;
       const headers: Record<string, string> = {
         [HEADER_AUTHORIZATION]: `${AUTH_BEARER_PREFIX}${authSecret}`,
         [HEADER_UPGRADE]: WEBSOCKET_UPGRADE_VALUE,
@@ -298,6 +306,11 @@ export function createRelayHarness(
           : {}),
         ...(normalizedOptions.reconnect === true
           ? { [HEADER_DIRPEEK_RECONNECT]: RELAY_WS_RECONNECT_HEADER_VALUE }
+          : {}),
+        ...(workspace !== undefined ? { [HEADER_DIRPEEK_WORKSPACE]: workspace } : {}),
+        ...(workspaceKey !== undefined ? { [HEADER_DIRPEEK_WORKSPACE_KEY]: workspaceKey } : {}),
+        ...(explicit
+          ? { [HEADER_DIRPEEK_WORKSPACE_EXPLICIT]: RELAY_WS_WORKSPACE_EXPLICIT_HEADER_VALUE }
           : {}),
       };
       const wsRequest = new Request(`${TEST_ORIGIN}${RELAY_ROUTE_WS}`, {

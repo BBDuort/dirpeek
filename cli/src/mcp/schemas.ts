@@ -19,12 +19,16 @@ import {
   MAX_SYMBOL_QUERY_LENGTH,
   MAX_TREE_DEPTH,
   MAX_TREE_ENTRIES,
+  MAX_WORKSPACE_NAME_LENGTH,
   READ_ONLY_TOOL_ANNOTATIONS,
+  TOOL_ARG_WORKSPACE,
   TOOL_GIT_DIFF,
+  TOOL_NAME_WORKSPACES,
   TOOL_OUTLINE,
   TOOL_READ_LINES,
   TOOL_SEARCH,
   TOOL_TREE,
+  WORKSPACE_NAME_PATTERN,
   type McpToolDefinition,
 } from "@dirpeek/shared";
 import {
@@ -41,6 +45,14 @@ import {
 
 export * from "./validators.js";
 
+const WORKSPACE_SELECTOR = {
+  type: "string",
+  minLength: ONE,
+  maxLength: MAX_WORKSPACE_NAME_LENGTH,
+  pattern: WORKSPACE_NAME_PATTERN,
+  description: "Name from workspaces. Required if multiple.",
+} as const;
+
 export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   {
     name: TOOL_TREE,
@@ -49,6 +61,7 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
     inputSchema: {
       type: "object",
       properties: {
+        [TOOL_ARG_WORKSPACE]: WORKSPACE_SELECTOR,
         subpath: {
           type: "string",
           description: "Workspace-relative POSIX directory.",
@@ -97,6 +110,7 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
     inputSchema: {
       type: "object",
       properties: {
+        [TOOL_ARG_WORKSPACE]: WORKSPACE_SELECTOR,
         pattern: {
           type: "string",
           description: "Literal substring or regex per line.",
@@ -151,6 +165,7 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
     inputSchema: {
       type: "object",
       properties: {
+        [TOOL_ARG_WORKSPACE]: WORKSPACE_SELECTOR,
         lineNumbers: {
           type: "boolean",
           description: "L<number>: labels. False for raw lines.",
@@ -205,6 +220,7 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
     inputSchema: {
       type: "object",
       properties: {
+        [TOOL_ARG_WORKSPACE]: WORKSPACE_SELECTOR,
         staged: {
           type: "boolean",
           description: "Show index changes.",
@@ -254,6 +270,7 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
     inputSchema: {
       type: "object",
       properties: {
+        [TOOL_ARG_WORKSPACE]: WORKSPACE_SELECTOR,
         subpath: {
           type: "string",
           description: "Workspace-relative POSIX file or directory.",
@@ -279,5 +296,11 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
       },
       additionalProperties: false,
     },
+  },
+  {
+    name: TOOL_NAME_WORKSPACES,
+    annotations: READ_ONLY_TOOL_ANNOTATIONS,
+    description: "List currently latched workspace names.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
   },
 ];

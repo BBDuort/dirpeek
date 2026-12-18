@@ -66,6 +66,27 @@ function createChunkedStream(
 }
 
 describe("Streamable HTTP MCP bridge", () => {
+  it("rejects UTF-8 envelope overflow before sending or scheduling a timeout", async () => {
+    vi.useFakeTimers();
+    const harness = createRelayHarness();
+    const { serverSocket } = await harness.connectCli();
+    const request = {
+      jsonrpc: JSON_RPC_VERSION,
+      id: FIRST_RPC_ID,
+      method: MCP_METHOD_PING,
+      params: { padding: "é".repeat(CHUNK_SIZE_BYTES) },
+    };
+    const encoder = new TextEncoder();
+    const remaining = MAX_RELAY_PAYLOAD_BYTES - encoder.encode(JSON.stringify(request)).byteLength;
+    request.params.padding += "x".repeat(remaining);
+    expect(encoder.encode(JSON.stringify(request)).byteLength).toBe(MAX_RELAY_PAYLOAD_BYTES);
+    const response = await harness.sendMcp(request);
+    expect(response.status).toBe(HTTP_STATUS_PAYLOAD_TOO_LARGE);
+    expect(await response.json()).toMatchObject({ id: FIRST_RPC_ID, error: { code: INVALID_REQUEST } });
+    expect(serverSocket.sentMessages).toEqual([]);
+    expect(vi.getTimerCount()).toBe(ZERO);
+  });
+
   it("forwards requests and correlates out-of-order concurrent responses with 200", async () => {
     const harness = createRelayHarness();
     const { serverSocket } = await harness.connectCli();
