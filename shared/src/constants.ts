@@ -3,7 +3,7 @@ import type { McpToolAnnotations } from "./types.js";
 export const MCP_PROTOCOL_VERSION = "2025-03-26";
 export const JSON_RPC_VERSION = "2.0";
 export const SERVER_NAME = "dirpeek";
-export const SERVER_VERSION = "0.7.0";
+export const SERVER_VERSION = "0.8.0";
 
 export const PARSE_ERROR = -32700;
 export const INVALID_REQUEST = -32600;
@@ -55,6 +55,12 @@ export const TOOL_SEARCH = "search";
 export const TOOL_READ_LINES = "read_lines";
 export const TOOL_GIT_DIFF = "git_diff";
 export const TOOL_OUTLINE = "outline";
+export const TOOL_NAME_WORKSPACES = "workspaces";
+export const TOOL_ARG_WORKSPACE = "workspace";
+
+export const DEFAULT_WORKSPACE_NAME = "default";
+export const MAX_WORKSPACE_NAME_LENGTH = 64;
+export const MAX_WORKSPACE_KEY_LENGTH = 128;
 
 export const ALLOWED_TOOL_NAMES = [
   TOOL_TREE,
@@ -62,6 +68,7 @@ export const ALLOWED_TOOL_NAMES = [
   TOOL_READ_LINES,
   TOOL_GIT_DIFF,
   TOOL_OUTLINE,
+  TOOL_NAME_WORKSPACES,
 ] as const;
 
 export const DEFAULT_TREE_DEPTH = 4;

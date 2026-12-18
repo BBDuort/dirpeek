@@ -7,6 +7,7 @@ export const RELAY_RECONNECT_JITTER_RATIO = 0.25;
 export const MIN_RECONNECT_DELAY_MS = 0;
 
 export const RELAY_CLOSE_TIMEOUT_MS = 2000;
+export const RELAY_WS_CONFIRMATION_TIMEOUT_MS = 10000;
 export const RELAY_WS_MAX_BUFFER_MULTIPLIER = 2;
 
 export const PROTOCOL_HTTP = "http:";

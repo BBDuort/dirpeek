@@ -27,7 +27,7 @@ export function formatCommandMenuText(): string {
     "",
     "Quick start:",
     "  dirpeek temp                   Instant read-only link for the current folder",
-    "  dirpeek perma                  Permanent sticky link (hot-swap across folders anytime)",
+    "  dirpeek perma                  One sticky link for multiple folders",
     SERVE_QUICK_START,
   ].join(NEWLINE_CHAR);
 }
@@ -50,6 +50,8 @@ export function formatHelpText(): string {
     "  dirpeek --help | -h            Show this help message",
     "  dirpeek --version | -v         Show version",
     "",
+    "  temp, perma and serve accept [--name <alias>] to override the folder name.",
+    "  Run perma in separate terminals to share multiple folders on one URL.",
     SERVE_USAGE,
     "",
     "Environment overrides:",
@@ -64,7 +66,7 @@ export function formatHelpText(): string {
 export function formatPermaHelpText(): string {
   return [
     "Usage:",
-    "  dirpeek perma [directory] [--help | -h]",
+    "  dirpeek perma [directory] [--name <alias>] [--help | -h]",
     "  dirpeek perma update [--help | -h]",
     "  dirpeek perma rotate [--yes | -y | --help | -h]",
     "  dirpeek perma reset [--yes | -y | --help | -h]",
@@ -72,6 +74,8 @@ export function formatPermaHelpText(): string {
     "Latches a folder (default: current directory) to your permanent private Cloudflare relay.",
     "On first run, guides you to create a free Cloudflare Workers relay or connect an existing one,",
     "then stays latched immediately.",
+    "Run perma in separate terminals to share multiple folders on one URL.",
+    "Call workspaces to list names, then pass workspace to select one.",
     "",
     "Subcommands:",
     "  update                      Update your deployed Cloudflare relay Worker in-place (keeps sticky URL)",
@@ -79,6 +83,7 @@ export function formatPermaHelpText(): string {
     "  reset                       Delete the remote dirpeek-relay Worker and remove local config.json",
     "",
     "Options:",
+    "  --name <alias>              Override the folder name. Automatic duplicates get suffixes.",
     "  --help | -h                 Show this help message",
   ].join(NEWLINE_CHAR);
 }
@@ -155,12 +160,13 @@ export function formatSetupHelpText(): string {
 export function formatTempHelpText(): string {
   return [
     "Usage:",
-    "  dirpeek temp [directory] [--reveal | --help | -h]",
+    "  dirpeek temp [directory] [--name <alias>] [--reveal | --help | -h]",
     "",
     "Starts a strictly read-only local MCP server and opens a one-time",
     "trycloudflare.com Quick Tunnel for the chosen folder (default: current directory).",
     "",
     "Options:",
+    "  --name <alias>              Override the folder name shown by workspaces",
     "  --reveal                    Print the full one-time MCP URL to stdout",
     "  --help | -h                 Show this help message",
   ].join(NEWLINE_CHAR);

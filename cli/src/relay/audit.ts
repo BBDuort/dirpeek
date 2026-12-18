@@ -4,6 +4,7 @@ import {
   MAX_SYMBOL_QUERY_LENGTH,
   MCP_METHOD_TOOLS_CALL,
   TOOL_GIT_DIFF,
+  TOOL_NAME_WORKSPACES,
   TOOL_OUTLINE,
   TOOL_READ_LINES,
   TOOL_SEARCH,
@@ -83,6 +84,8 @@ function summarizeToolArguments(
   const args = isPlainRecord(rawArgs) ? rawArgs : {};
 
   switch (toolName) {
+    case TOOL_NAME_WORKSPACES:
+      return "";
     case TOOL_TREE: {
       const subpath =
         typeof args["subpath"] === "string" && args["subpath"].length > ZERO

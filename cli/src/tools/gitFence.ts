@@ -457,9 +457,8 @@ export async function collectFencedUntrackedFiles(
   let rawOutput: string;
   try {
     rawOutput = await runGitCommand(fence.canonicalRoot, gitArgs);
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    throw new ToolExecutionError(`git ls-files failed: ${message}`);
+  } catch {
+    throw new ToolExecutionError("git ls-files failed");
   }
 
   if (rawOutput.length === ZERO) {

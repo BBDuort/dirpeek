@@ -1,6 +1,6 @@
 {
   "name": "dirpeek",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "private": true,
   "description": "Give local and web AI assistants read-only MCP access to a local folder via localhost, a temporary tunnel, or a Cloudflare relay.",
   "license": "GPL-3.0-only",

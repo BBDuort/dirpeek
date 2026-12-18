@@ -56,6 +56,7 @@ export const FLAG_SECRET_PREFIX = "--secret=";
 export const FLAG_GENERATE_SECRET = "--generate-secret";
 export const FLAG_COPY = "--copy";
 export const FLAG_REVEAL = "--reveal";
+export const FLAG_NAME = "--name";
 export const FLAG_PORT = "--port";
 export const FLAG_PUBLIC_URL = "--public-url";
 export const FLAG_STICKY = "--sticky";

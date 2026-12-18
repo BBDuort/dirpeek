@@ -47,7 +47,7 @@ export const SERVE_MENU_LINE =
 export const SERVE_QUICK_START =
   "  dirpeek serve                  Local HTTP without Cloudflare (see dirpeek serve --help)";
 export const SERVE_USAGE =
-  "  dirpeek serve [directory] [--port <n>] [--public-url <url>] [--sticky] [--rotate] [--reveal] [--help | -h]";
+  "  dirpeek serve [directory] [--name <alias>] [--port <n>] [--public-url <url>] [--sticky] [--rotate] [--reveal] [--help | -h]";
 export const SERVE_HELP_TEXT = [
   "Usage",
   SERVE_USAGE,
@@ -55,6 +55,7 @@ export const SERVE_HELP_TEXT = [
   "Serve the current or selected folder read-only on 127.0.0.1 without Cloudflare.",
   "The default token expires when the server stops. The MCP URL is copied on startup.",
   "",
+  "  --name <alias>, --name=<alias>    Override the folder name shown by workspaces",
   "  --port <n>, --port=<n>            TCP port from 0 to 65535 (default 0, assigned by the OS)",
   "  --public-url <url>, --public-url=<url>",
   "                                     Advertise your HTTPS base URL. HTTP is loopback only.",

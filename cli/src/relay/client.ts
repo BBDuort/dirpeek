@@ -1,13 +1,17 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { ClientRequest, IncomingMessage } from "node:http";
 import {
+  HEADER_DIRPEEK_ASSIGNED_WORKSPACE,
   HEADER_DIRPEEK_RECONNECT,
   HEADER_DIRPEEK_SESSION_ID,
+  HEADER_DIRPEEK_WORKSPACE,
+  HEADER_DIRPEEK_WORKSPACE_EXPLICIT,
+  HEADER_DIRPEEK_WORKSPACE_KEY,
   HTTP_STATUS_NOT_FOUND,
   HTTP_STATUS_UNAUTHORIZED,
   INTERNAL_ERROR,
   INVALID_REQUEST,
-  MAX_RELAY_PAYLOAD_BYTES,
+  MAX_RELAY_FRAME_BYTES,
   PARSE_ERROR,
   RELAY_ENVELOPE_ERROR,
   RELAY_ENVELOPE_MCP_REQUEST,
@@ -20,9 +24,12 @@ import {
   RELAY_WS_PONG_MESSAGE,
   RELAY_WS_PONG_TIMEOUT_MS,
   RELAY_WS_RECONNECT_HEADER_VALUE,
+  RELAY_WS_WORKSPACE_EXPLICIT_HEADER_VALUE,
+  validateWorkspaceName,
   WS_CLOSE_NORMAL,
   WS_CLOSE_REASON_SHUTDOWN,
   WS_CLOSE_REPLACED_BY_NEW_SESSION,
+  WS_CLOSE_WORKSPACE_NAME_CONFLICT,
   type RelayClientToServerEnvelope,
   type RelayErrorEnvelope,
   type RelayPongEnvelope,
@@ -42,6 +49,7 @@ import {
   ERROR_MESSAGE_RESPONSE_TOO_LARGE,
   ERROR_MESSAGE_UNEXPECTED_RESPONSE_PREFIX,
   RELAY_CLOSE_TIMEOUT_MS,
+  RELAY_WS_CONFIRMATION_TIMEOUT_MS,
   RELAY_WS_MAX_BUFFER_MULTIPLIER,
 } from "./constants.js";
 import {
@@ -67,6 +75,7 @@ function isTerminalState(current: RelayClientState): boolean {
   return (
     current === "stopped" ||
     current === "replaced" ||
+    current === "workspace_conflict" ||
     current === "auth_failed" ||
     current === "relay_not_found"
   );
@@ -83,6 +92,7 @@ function terminateSocketSafely(socket: WebSocket): void {
 export function createRelayClient(options: RelayClientOptions): RelayClient {
   const wsUrl = buildRelayWebSocketUrl(options.relayUrl);
   const authHeaders = buildRelayAuthHeaders(options.secret);
+  const workspaceKey = createHash("sha256").update(options.dispatcher.canonicalRoot).digest("hex");
   const heartbeatIntervalMs =
     options.heartbeatIntervalMs ?? RELAY_WS_HEARTBEAT_INTERVAL_MS;
   const pongTimeoutMs = Math.min(
@@ -91,13 +101,16 @@ export function createRelayClient(options: RelayClientOptions): RelayClient {
   );
   const handshakeTimeoutMs =
     options.handshakeTimeoutMs ?? RELAY_WS_HANDSHAKE_TIMEOUT_MS;
-  const maxPayloadBytes = options.maxPayloadBytes ?? MAX_RELAY_PAYLOAD_BYTES;
+  const confirmationTimeoutMs =
+    options.confirmationTimeoutMs ?? RELAY_WS_CONFIRMATION_TIMEOUT_MS;
+  const maxPayloadBytes = options.maxPayloadBytes ?? MAX_RELAY_FRAME_BYTES;
   const closeTimeoutMs = options.closeTimeoutMs ?? RELAY_CLOSE_TIMEOUT_MS;
   const maxInboundBufferBytes =
     maxPayloadBytes * RELAY_WS_MAX_BUFFER_MULTIPLIER;
 
   let state: RelayClientState = "idle";
   let activeSocket: WebSocket | null = null;
+  let confirmationTimer: ReturnType<typeof setTimeout> | null = null;
   let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   let pongTimer: ReturnType<typeof setTimeout> | null = null;
   let awaitingPong = false;
@@ -105,6 +118,7 @@ export function createRelayClient(options: RelayClientOptions): RelayClient {
   let reconnectAttempt = ZERO;
   let sessionId = options.sessionId ?? randomUUID();
   let hasConnectedOnce = false;
+  let workspaceName = options.dispatcher.workspaceName;
 
   function setState(nextState: RelayClientState): void {
     if (state === nextState) {
@@ -112,6 +126,13 @@ export function createRelayClient(options: RelayClientOptions): RelayClient {
     }
     state = nextState;
     options.onStateChange?.(nextState);
+  }
+
+  function clearConfirmationTimer(): void {
+    if (confirmationTimer !== null) {
+      clearTimeout(confirmationTimer);
+      confirmationTimer = null;
+    }
   }
 
   function clearPongTimer(): void {
@@ -128,6 +149,11 @@ export function createRelayClient(options: RelayClientOptions): RelayClient {
       heartbeatTimer = null;
     }
     clearPongTimer();
+  }
+
+  function clearSocketTimers(): void {
+    clearConfirmationTimer();
+    clearHeartbeatTimer();
   }
 
   function clearReconnectTimer(): void {
@@ -396,12 +422,17 @@ export function createRelayClient(options: RelayClientOptions): RelayClient {
 
   function openSocket(): void {
     clearReconnectTimer();
-    clearHeartbeatTimer();
+    clearSocketTimers();
     setState("connecting");
 
     const requestHeaders: Record<string, string> = {
       ...authHeaders,
       [HEADER_DIRPEEK_SESSION_ID]: sessionId,
+      [HEADER_DIRPEEK_WORKSPACE]: workspaceName,
+      [HEADER_DIRPEEK_WORKSPACE_KEY]: workspaceKey,
+      ...(options.workspaceExplicit
+        ? { [HEADER_DIRPEEK_WORKSPACE_EXPLICIT]: RELAY_WS_WORKSPACE_EXPLICIT_HEADER_VALUE }
+        : {}),
       ...(hasConnectedOnce
         ? { [HEADER_DIRPEEK_RECONNECT]: RELAY_WS_RECONNECT_HEADER_VALUE }
         : {}),
@@ -414,16 +445,44 @@ export function createRelayClient(options: RelayClientOptions): RelayClient {
     });
     activeSocket = socket;
 
+    let assignedName: string | undefined;
+    socket.on("upgrade", (response: IncomingMessage) => {
+      const value = response.headers[HEADER_DIRPEEK_ASSIGNED_WORKSPACE.toLowerCase()];
+      if (validateWorkspaceName(value)) {
+        assignedName = value;
+      }
+    });
+
+    function confirmConnection(): void {
+      if (activeSocket !== socket || state !== "connecting" || socket.readyState !== WebSocket.OPEN) {
+        return;
+      }
+      clearConfirmationTimer();
+      workspaceName = assignedName ?? workspaceName;
+      hasConnectedOnce = true;
+      reconnectAttempt = ZERO;
+      setState("connected");
+      options.onConnected?.(workspaceName);
+    }
+
     socket.on("open", () => {
       if (activeSocket !== socket || isTerminalState(state)) {
         socket.close(WS_CLOSE_NORMAL, WS_CLOSE_REASON_SHUTDOWN);
         return;
       }
-      hasConnectedOnce = true;
-      reconnectAttempt = ZERO;
-      setState("connected");
       startHeartbeatTimer(socket);
-      options.onConnected?.();
+      if (assignedName !== undefined) {
+        confirmConnection();
+      } else {
+        socket.once("pong", confirmConnection);
+        confirmationTimer = setTimeout(() => {
+          if (activeSocket === socket && state === "connecting") {
+            confirmationTimer = null;
+            terminateSocketSafely(socket);
+          }
+        }, confirmationTimeoutMs);
+        socket.ping();
+      }
     });
 
     socket.on(
@@ -438,7 +497,7 @@ export function createRelayClient(options: RelayClientOptions): RelayClient {
         }
 
         activeSocket = null;
-        clearHeartbeatTimer();
+        clearSocketTimers();
         const statusCode = response.statusCode ?? ZERO;
 
         if (statusCode === HTTP_STATUS_UNAUTHORIZED) {
@@ -487,7 +546,7 @@ export function createRelayClient(options: RelayClientOptions): RelayClient {
         return;
       }
       activeSocket = null;
-      clearHeartbeatTimer();
+      clearSocketTimers();
 
       const reason = reasonBuffer.toString(UTF8_ENCODING);
       if (isTerminalState(state)) {
@@ -498,6 +557,13 @@ export function createRelayClient(options: RelayClientOptions): RelayClient {
         clearReconnectTimer();
         setState("replaced");
         options.onReplaced?.({ code, reason });
+        return;
+      }
+
+      if (code === WS_CLOSE_WORKSPACE_NAME_CONFLICT) {
+        clearReconnectTimer();
+        setState("workspace_conflict");
+        options.onWorkspaceConflict?.({ code, reason });
         return;
       }
 
@@ -516,6 +582,7 @@ export function createRelayClient(options: RelayClientOptions): RelayClient {
     }
     sessionId = options.sessionId ?? randomUUID();
     hasConnectedOnce = false;
+    workspaceName = options.dispatcher.workspaceName;
     reconnectAttempt = ZERO;
     openSocket();
   }
@@ -526,7 +593,7 @@ export function createRelayClient(options: RelayClientOptions): RelayClient {
     }
     setState("stopped");
     clearReconnectTimer();
-    clearHeartbeatTimer();
+    clearSocketTimers();
 
     const socket = activeSocket;
     activeSocket = null;

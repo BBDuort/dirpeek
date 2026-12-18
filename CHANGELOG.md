@@ -4,6 +4,22 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 ## [Unreleased]
 
+## [v0.8.0] - 2026-12-19
+
+### Added
+
+- Multi-Workspace Latching lets separate `dirpeek perma` sessions share one sticky URL. Stop one folder without disconnecting the others. Use `--name` with `perma`, `temp` or `serve` to set an alias.
+- The read-only `workspaces` tool lists active names. All five file tools accept a case-insensitive `workspace` parameter. It is required only when multiple workspaces are latched.
+
+### Changed
+
+- **Existing Cloudflare relays require a one-time Worker update for multi-workspace routing.** Rebuild the CLI, run `dirpeek perma update` for a managed relay, restart sessions and **refresh the MCP connector** to discover `workspaces` and `workspace`. The sticky URL and `DIRPEEK_SECRET` stay unchanged.
+
+### Fixed
+
+- The relay isolates pending requests by connection, temporarily blocks retries from displaced sessions and enforces byte limits on outgoing WebSocket requests and MCP responses.
+- `git_diff` no longer exposes local paths in `git ls-files` errors.
+
 ## [v0.7.0] - 2026-12-17
 
 ### Added

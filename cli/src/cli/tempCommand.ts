@@ -1,6 +1,4 @@
-import path from "node:path";
 import { NEWLINE_CHAR, ZERO } from "../constants.js";
-import { createMcpDispatcher, type McpDispatcher } from "../mcp/dispatcher.js";
 import { ensureCloudflared } from "../temp/cloudflaredInstaller.js";
 import type {
   EnsureCloudflaredFunction,
@@ -20,7 +18,6 @@ import { generateRelaySecret } from "./config.js";
 import {
   CLI_EXIT_ERROR,
   CLI_EXIT_OK,
-  FILE_NOT_FOUND_CODE,
   SIGNAL_SIGINT,
   STATUS_LABEL_COPY,
   STATUS_LABEL_ERROR,
@@ -42,6 +39,7 @@ import type {
   SignalRegistrar,
   TempCommandOptions,
 } from "./types.js";
+import { createDispatcherForTarget } from "./workspaceTarget.js";
 
 export interface RunTempCommandParams {
   readonly command: TempCommandOptions;
@@ -63,32 +61,9 @@ function writeLine(stream: NodeJS.WritableStream, line: string): void {
   stream.write(`${line}${NEWLINE_CHAR}`);
 }
 
-function redactSessionToken(text: string, token: string): string {
-  const encodedToken = encodeURIComponent(token);
-  const firstPass = redactSecretFromText(text, token);
-  if (encodedToken === token) {
-    return firstPass;
-  }
-  return redactSecretFromText(firstPass, encodedToken);
-}
-
-async function createDispatcherForTarget(
-  targetDirectory: string,
-): Promise<McpDispatcher> {
-  try {
-    return await createMcpDispatcher(targetDirectory);
-  } catch (error) {
-    const nodeError = error as NodeJS.ErrnoException;
-    if (nodeError.code === FILE_NOT_FOUND_CODE) {
-      throw new CliConfigError(`Target directory not found: ${targetDirectory}`);
-    }
-    throw error;
-  }
-}
-
 function formatUnexpectedExitMessage(
   info: QuickTunnelExitInfo,
-  token: string,
+  redact: (text: string) => string,
 ): string {
   const statusPart =
     info.exitCode !== null
@@ -98,7 +73,7 @@ function formatUnexpectedExitMessage(
         : "unknown status";
   const detail =
     info.stderrTail.length > ZERO
-      ? `: ${redactSessionToken(info.stderrTail, token)}`
+      ? `: ${redact(info.stderrTail)}`
       : "";
   return `Temporary tunnel exited unexpectedly (${statusPart})${detail}`;
 }
@@ -106,12 +81,7 @@ function formatUnexpectedExitMessage(
 export async function runTempCommand(
   params: RunTempCommandParams,
 ): Promise<number> {
-  const targetDirectory =
-    params.command.directory !== undefined
-      ? path.resolve(params.cwd, params.command.directory)
-      : params.cwd;
-
-  const dispatcher = await createDispatcherForTarget(targetDirectory);
+  const dispatcher = await createDispatcherForTarget(params.cwd, params.command);
 
   const ensureBinary = params.ensureCloudflared ?? ensureCloudflared;
   const startTunnel = params.startQuickTunnel ?? startCloudflaredQuickTunnel;
@@ -130,6 +100,7 @@ export async function runTempCommand(
   });
 
   const sessionToken = generateSecret();
+  const redact = (text: string) => redactSecretFromText(text, sessionToken);
   let shuttingDown = false;
   let finished = false;
 
@@ -140,7 +111,7 @@ export async function runTempCommand(
     onAuditEvent: (event) => {
       writeLine(
         params.io.stdout,
-        redactSessionToken(formatAuditLine(event), sessionToken),
+        redact(formatAuditLine(event)),
       );
     },
     onError: (error) => {
@@ -151,7 +122,7 @@ export async function runTempCommand(
         params.io.stderr,
         formatStatusLine(
           STATUS_LABEL_ERROR,
-          redactSessionToken(error.message, sessionToken),
+          redact(error.message),
         ),
       );
     },
@@ -179,7 +150,7 @@ export async function runTempCommand(
   } catch (error) {
     await localServer.stop().catch(() => undefined);
     const rawMessage = error instanceof Error ? error.message : String(error);
-    throw new CliConfigError(redactSessionToken(rawMessage, sessionToken));
+    throw new CliConfigError(redact(rawMessage));
   }
 
   let publicMcpUrl: string;
@@ -194,16 +165,18 @@ export async function runTempCommand(
   } catch (error) {
     await Promise.allSettled([tunnel.stop(), localServer.stop()]);
     const rawMessage = error instanceof Error ? error.message : String(error);
-    throw new CliConfigError(redactSessionToken(rawMessage, sessionToken));
+    throw new CliConfigError(redact(rawMessage));
   }
 
-  const mcpShape = buildTempMcpEndpointShape(tunnel.publicUrl);
+  const mcpShape = redact(buildTempMcpEndpointShape(tunnel.publicUrl));
 
   writeLine(
     params.io.stdout,
     formatTempStartupBanner({
       canonicalRoot: dispatcher.canonicalRoot,
+      workspaceName: dispatcher.workspaceName,
       publicBaseUrl: tunnel.publicUrl,
+      redact,
       publicMcpUrl,
       copiedToClipboard,
       reveal: params.command.reveal,
@@ -246,7 +219,7 @@ export async function runTempCommand(
         params.io.stdout,
         formatStatusLine(
           STATUS_LABEL_UNLATCH,
-          `Received ${signal}, closing temporary tunnel and unlatching ${dispatcher.canonicalRoot}...`,
+          `Received ${signal}, closing temporary tunnel and unlatching ${redact(dispatcher.canonicalRoot)}...`,
         ),
       );
       stopAllAndFinish(
@@ -264,7 +237,7 @@ export async function runTempCommand(
         params.io.stderr,
         formatStatusLine(
           STATUS_LABEL_ERROR,
-          formatUnexpectedExitMessage(info, sessionToken),
+          formatUnexpectedExitMessage(info, redact),
         ),
       );
       stopAllAndFinish(CLI_EXIT_ERROR);

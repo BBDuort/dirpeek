@@ -303,7 +303,7 @@ describe("dirpeek perma unified workflow", () => {
     expect(stdout).toContain("Gemini");
     expect(stdout).toContain("No authentication");
     expect(stdout).toContain(
-      "Controls:  [c] copy URL | [r] reveal URL | [Ctrl+C] unlatch and exit",
+      "Controls:  [c] copy URL | [r] reveal URL | [Ctrl+C] stop sharing this folder",
     );
     expect(stdout).toContain("Unlatched cleanly.");
     expect(stdout).not.toContain(SAMPLE_EXISTING_SECRET);
@@ -375,7 +375,7 @@ describe("dirpeek perma unified workflow", () => {
         getState: () => "connected",
         start: () => {
           queueMicrotask(() => {
-            options.onConnected?.();
+            options.onConnected?.(options.dispatcher.workspaceName);
           });
         },
         stop: async () => {
@@ -388,7 +388,7 @@ describe("dirpeek perma unified workflow", () => {
     const captured = createCapturedIo(true);
     captured.stdin.end(`${PERMA_SETUP_CHOICE_CREATE}${NEWLINE_CHAR}`);
 
-    const runPromise = runCli([COMMAND_PERMA, ws.root], {
+    const runPromise = runCli([COMMAND_PERMA, ws.root, "--name", "Docs"], {
       env: {
         [ENV_VAR_CONFIG]: configPath,
         [ENV_VAR_RELAY_DIR]: relayDir,
@@ -415,6 +415,9 @@ describe("dirpeek perma unified workflow", () => {
     expect(latchedClients.length).toBe(ONE);
     expect(latchedClients[ZERO]?.relayUrl).toBe(SAMPLE_RELAY_URL);
     expect(latchedClients[ZERO]?.secret).toBe(SAMPLE_SECRET);
+    expect(latchedClients[ZERO]?.workspaceExplicit).toBe(true);
+    expect(latchedClients[ZERO]?.dispatcher.workspaceName).toBe("Docs");
+    expect(captured.getStdout()).toContain("Requested workspace: Docs");
     expect(latchedClients[ZERO]?.dispatcher.canonicalRoot).toBe(
       await fs.realpath(ws.root),
     );
@@ -440,7 +443,7 @@ describe("dirpeek perma unified workflow", () => {
     expect(stdout).toContain("Gemini");
     expect(stdout).toContain("No authentication");
     expect(stdout).toContain(
-      "Controls:  [c] copy URL | [r] reveal URL | [Ctrl+C] unlatch and exit",
+      "Controls:  [c] copy URL | [r] reveal URL | [Ctrl+C] stop sharing this folder",
     );
     expect(stdout).toContain("Unlatched cleanly.");
     expect(stdout).not.toContain(SAMPLE_SECRET);

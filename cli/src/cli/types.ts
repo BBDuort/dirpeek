@@ -30,15 +30,18 @@ export interface SetupCommandOptions {
   readonly update: boolean;
 }
 
-export interface TempCommandOptions {
-  readonly kind: "temp";
+interface WorkspaceOptions {
   readonly directory?: string;
+  readonly workspaceName?: string;
+}
+
+export interface TempCommandOptions extends WorkspaceOptions {
+  readonly kind: "temp";
   readonly reveal: boolean;
 }
 
-export interface ServeCommandOptions {
+export interface ServeCommandOptions extends WorkspaceOptions {
   readonly kind: "serve";
-  readonly directory?: string;
   readonly port: number;
   readonly publicUrl?: string;
   readonly sticky: boolean;
@@ -46,9 +49,8 @@ export interface ServeCommandOptions {
   readonly reveal: boolean;
 }
 
-export interface PermaCommandOptions {
+export interface PermaCommandOptions extends WorkspaceOptions {
   readonly kind: "perma";
-  readonly directory?: string;
 }
 
 export interface PermaResetCommandOptions {
@@ -72,9 +74,8 @@ export interface UrlCommandOptions {
   readonly mode: UrlCommandMode;
 }
 
-export interface LatchCommandOptions {
+export interface LatchCommandOptions extends WorkspaceOptions {
   readonly kind: "latch";
-  readonly directory?: string;
 }
 
 export type ParsedCliCommand =

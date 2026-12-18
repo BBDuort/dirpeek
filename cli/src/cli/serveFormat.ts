@@ -21,6 +21,7 @@ export function createServeRedactor(token: string): (text: string) => string {
 
 export function formatServeBanner(params: {
   readonly root: string;
+  readonly workspaceName: string;
   readonly endpoint: LocalMcpEndpointInfo;
   readonly maskedUrl: string;
   readonly filePath?: string;
@@ -33,6 +34,7 @@ export function formatServeBanner(params: {
   const lines = [
     `${formatVersionText()} - ${SERVE_BANNER_TITLE}`,
     `Folder     ${params.redact(params.root)}`,
+    `Workspace  ${params.redact(params.workspaceName)}`,
     `Tools      ${ALLOWED_TOOL_NAMES.join(", ")}`,
     `Listening  ${baseUrl}`,
     `Token      ${mode}`,

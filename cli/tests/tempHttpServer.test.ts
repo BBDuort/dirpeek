@@ -39,6 +39,7 @@ import {
   RELAY_ROUTE_MCP,
   SERVER_NAME,
   TOOL_GIT_DIFF,
+  TOOL_NAME_WORKSPACES,
   TOOL_OUTLINE,
   TOOL_READ_LINES,
   TOOL_SEARCH,
@@ -480,6 +481,7 @@ describe("Local loopback Streamable HTTP MCP server", () => {
         TOOL_READ_LINES,
         TOOL_GIT_DIFF,
         TOOL_OUTLINE,
+        TOOL_NAME_WORKSPACES,
       ]);
 
       const treeRes = await postJson(
@@ -666,6 +668,7 @@ describe("Local loopback Streamable HTTP MCP server", () => {
 
     const oversizedDispatcher: McpDispatcher = {
       canonicalRoot: ws.root,
+      workspaceName: "workspace",
       async dispatch() {
         return {
           jsonrpc: JSON_RPC_VERSION,

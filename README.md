@@ -4,7 +4,7 @@ Give a local or web AI assistant **read-only MCP access** to a folder. The assis
 
 Choose `dirpeek serve` for localhost or your own HTTPS tunnel, `dirpeek temp` for a one-time Cloudflare Quick Tunnel, or `dirpeek perma` for a reusable Cloudflare relay. All three enforce the same local file restrictions.
 
-**Current release v0.7.0.** `outline` and `read_lines` symbol selectors now support Kotlin, Java and C#. Package versions and `SERVER_VERSION` are aligned at `0.7.0`. The Phase 2 `/view/` browser interface remains planned.
+**v0.8.0 — Multi-Workspace Latching.** Share several folders through one sticky URL with `dirpeek perma`. Call `workspaces` to list them and pass `workspace` to select one. If you already run a relay, follow the [v0.8.0 upgrade steps](#upgrading-to-v080) before sharing multiple folders.
 
 ## 30-Second Quickstart
 
@@ -54,7 +54,7 @@ While `dirpeek temp` is running, use the live keyboard controls:
 
 ### Mode 2: Permanent Sticky Link (`dirpeek perma`) — Free Cloudflare Account
 
-Best for everyday use. You paste one sticky URL into your AI client **once**, then switch between projects anytime without ever editing your AI client settings again.
+Use one sticky URL for multiple projects. Run `dirpeek perma` in a separate terminal for each folder. Dirpeek sets no workspace count limit. Each process keeps its own read-only file restrictions.
 
 ```bash
 cd my-project
@@ -66,7 +66,7 @@ dirpeek perma
   2. **Connect an existing relay** — paste your existing relay URL and `DIRPEEK_SECRET`.
 - **Stays latched immediately:** Right after setup finishes, your folder is live and ready to query — no second command needed.
 - **Live keyboard controls:** While `dirpeek perma` is running, press **`c`** to re-copy your sticky MCP URL (masked confirmation), **`r`** to reveal the full sticky URL once, or **`Ctrl+C`** to unlatch and exit cleanly.
-- **Instant hot-swap across folders:** Run `dirpeek perma` in another project folder and the relay hands over your sticky URL automatically. Your previous terminal exits cleanly (`0`).
+- **Independent sessions** let you stop one folder with `Ctrl+C` while the others stay available. Starting another session for the same canonical path replaces its previous session, which exits cleanly (`4001`).
 - **Get your sticky URL anytime:**
   ```bash
   dirpeek url          # Masked URL (safe for screen-sharing)
@@ -83,7 +83,17 @@ dirpeek perma
   ```
   `dirpeek perma reset` preserves both the local `cloudflared` binary and the independent `serve.json` token.
 
-> **Updating `dirpeek` later:** Most updates only improve local CLI tools (like adding `outline` or smarter `search` / `tree` / `git_diff`) and require **zero cloud re-setup** — just update the CLI and open a fresh chat (or refresh your MCP connector) so your AI picks up the updated tool schemas. Only run `dirpeek perma update` when a release includes Cloudflare relay Worker changes.
+#### Choosing a workspace
+
+Run `dirpeek perma ./frontend/app` in one terminal and `dirpeek perma ./backend/app` in another. The first gets `app`, the second gets `app-2`. The startup banner shows the requested name. Check the `CONNECTED` line for the assigned name. Reconnects request the last assignment. If another folder took the name during a disconnect, an automatic name gets a new suffix. For a predictable alias, use `dirpeek perma ./backend/app --name api`. If an explicit name is taken by another folder, the command exits with an error (`4002`). Pick another alias.
+
+All three modes accept `--name <alias>` or `--name=<alias>` with 1–64 ASCII letters, digits, dots, underscores or hyphens. Otherwise dirpeek sanitizes the canonical folder name and falls back to `default` if needed. The permanent relay receives this name and a SHA-256 hex digest of the canonical path as the workspace key. The raw absolute path stays local during registration.
+
+For aliases starting with `-`, use `--name=-alias`. The management subcommands `perma update`, `perma rotate` and `perma reset` do not accept `--name` in either position. To share a folder with one of those names, give its path, for example `dirpeek perma ./update --name docs`.
+
+**Treat the sticky URL as an operator-only credential.** In v0.8.0, `/mcp` and `/ws` share `DIRPEEK_SECRET`. Anyone with the URL can read every latched workspace and connect or replace relay sessions. Use only trusted connectors and choose aliases that are safe to share. Stop each session when you finish.
+
+**Existing managed relays** need a one-time `dirpeek perma update` for multi-workspace routing. Restart the CLI sessions and refresh the MCP connector to load the new schemas. The sticky URL and secret stay the same.
 
 ---
 
@@ -132,18 +142,21 @@ Paste the copied HTTPS MCP URL from `temp`, `perma` or your own tunnel. A loopba
 - **ChatGPT:** Open **Custom MCP** -> paste your URL -> set **Authentication** to **No authentication** (authentication is embedded in the private 256-bit path token).
 - **Header-capable MCP clients:** You may also target `/mcp` with `Authorization: Bearer <secret-or-token>`.
 
-Each dispatched MCP request produces a single-line **live audit entry** with time, status, method or tool, argument summary, bytes and duration. The feed omits file contents, search patterns and active tokens.
+Each dispatched MCP request produces a single-line **live audit entry** with time, status, method or tool, argument summary, bytes and duration. The feed omits file contents, search patterns and active tokens. The permanent relay answers `workspaces` and routing errors directly, so these calls produce no local audit entry.
 
 ---
 
-## Strictly Read-Only MCP Tools (5 Tools)
+## Six Read-Only MCP Tools
 
-`tools/list` marks all five tools as read-only through MCP `annotations`. Your client may still ask for approval.
+`tools/list` marks all six tools as read-only through MCP `annotations`. Your client may still ask for approval.
+
+Call `workspaces` with `{}` to discover the available names. The other five tools accept a top-level `workspace` argument, matched case-insensitively. Omit it for a single workspace, including `temp` and `serve`. When several folders are latched, supply it on each file call. A missing choice or unknown name returns a tool error listing available names.
 
 All three transports return the same plain text. Headers identify files, and brief status tags appear only when needed. A `[truncated]` marker means the result is partial. Narrow the request or follow the read continuation hints.
 
 | Tool | What It Gives Your AI |
 | --- | --- |
+| `workspaces` | Lists the currently latched names, one per line. Returns an empty-state message when the relay has no sessions. |
 | `tree` | Filter files and ancestors with a POSIX `glob`. Folded directories count all allowed direct children. `includeStats` adds bytes and text line counts, with size alone for binary or oversized files. `includeGit` appends a fenced `[git]` block with branch, head, status, diff stats, recent commits and any `incomplete` or unavailable flags. |
 | `outline` | Each `=== path [language] ===` section lists signatures and 1-based ranges for TS/JS/TSX/JSX, Python, Rust, Lua/Luau, Go, C/C++, Kotlin (`.kt`, `.kts`), Java (`.java`) and C# (`.cs`). Markdown (`.md`, `.markdown`) shows ATX headings outside code fences, without prose. `includeImports: true` adds distinct dependency targets for code only. `skipped=N` counts skipped files. |
 | `search` | Search allowed text by literal or regex, optionally filtered by POSIX `glob`. Under each `=== path ===`, `L12* ` marks a hit and `L13: ` marks context. `---` separates gaps. Previews are bounded and context is trimmed before hits. `filesOnly: true` gives lines like `src/app.ts (2 matches, first L12)`. |
@@ -160,6 +173,8 @@ These are tool arguments. Use the tool name in the first column.
 
 | Tool | Arguments | Result |
 | --- | --- | --- |
+| `workspaces` | `{}` | `workspaces (2):` followed by `app` and `app-2` on separate lines. |
+| `tree` | `{"workspace":"app-2","depth":1}` | The second project’s top-level entries. |
 | `tree` | `{"glob":"src/**/*.ts","depth":1,"includeStats":true}` | Matching branches with counts such as `src/ (12 items)` at the depth limit. Counts include allowed children outside the glob. |
 | `outline` | `{"subpath":"src/session.ts","includeImports":true}` | A file header, optional `imports: ./connect` and signatures such as `L3-5 method Session.open()`. |
 | `search` | `{"pattern":"connect","glob":"src/**/*.ts","contextLines":1}` | File-grouped matches with one surrounding line on each side when available. |
@@ -174,9 +189,9 @@ These are tool arguments. Use the tool name in the first column.
 | Command | Description |
 | --- | --- |
 | `dirpeek` | Print the command menu and exit cleanly (`0`) |
-| `dirpeek temp [directory] [--reveal]` | Start a temporary read-only session with a one-time `trycloudflare.com` link and live `c`/`r`/`Ctrl+C` keys |
-| `dirpeek serve [directory] [--port <n>] [--public-url <url>] [--sticky] [--rotate] [--reveal]` | Serve on loopback. Both value flags also accept `=`. See `dirpeek serve --help`. |
-| `dirpeek perma [directory]` | Latch a folder to your permanent Cloudflare relay with live `c`/`r`/`Ctrl+C` keys (guided first-run setup if not configured) |
+| `dirpeek temp [directory] [--name <alias>] [--reveal]` | Start a temporary read-only session with a one-time `trycloudflare.com` link and live `c`/`r`/`Ctrl+C` keys |
+| `dirpeek serve [directory] [--name <alias>] [--port <n>] [--public-url <url>] [--sticky] [--rotate] [--reveal]` | Serve on loopback. All value flags also accept `=`. See `dirpeek serve --help`. |
+| `dirpeek perma [directory] [--name <alias>]` | Latch a folder to your permanent Cloudflare relay with live `c`/`r`/`Ctrl+C` keys (guided first-run setup if not configured) |
 | `dirpeek perma update` | Redeploy your Cloudflare relay Worker in-place without changing `DIRPEEK_SECRET` or your sticky URL |
 | `dirpeek perma rotate [--yes \| -y]` | Rotate `DIRPEEK_SECRET` in-place on Cloudflare and `config.json`, revoking old URLs and copying the new sticky URL |
 | `dirpeek perma reset [--yes \| -y]` | Delete the remote `dirpeek-relay` Cloudflare Worker and remove local `config.json` (preserves `cloudflared`) |
@@ -233,6 +248,12 @@ Config is stored in your platform's user config directory (`0600` permissions on
 
 ## Upgrading
 
+### Upgrading to v0.8.0
+
+1. Pull the v0.8.0 changes and run `npm run build` from the repository root.
+2. **Update your existing Cloudflare relay Worker once** for multi-workspace routing. Run `dirpeek perma update` for a managed relay. Your sticky URL and `DIRPEEK_SECRET` stay unchanged. Skip this step if you only use `temp` or `serve`.
+3. Restart your CLI sessions and **refresh the MCP connector** to discover the `workspaces` tool and the `workspace` parameter on all five file tools. Existing calls still work with a single workspace.
+
 ### Upgrading to v0.7.0
 
 Pull the latest changes, run `npm run build` and restart `dirpeek` for Kotlin (`.kt`, `.kts`), Java (`.java`) and C# (`.cs`) support in `outline` and `read_lines(symbol=...)`. **No Cloudflare relay Worker redeploy is required over v0.4.0–v0.6.2.** Earlier MCP output migrations below still apply when upgrading from older clients.
@@ -276,7 +297,7 @@ Run the compiled CLI via `node cli/dist/bin.js` or `npm run dirpeek -- <args>`, 
 
 ## Design Pillars
 
-- **Strictly Read-Only by Design:** Exactly 5 bounded MCP tools (`tree`, `search`, `read_lines`, `git_diff`, `outline`); zero remote write, patch, delete, or shell-execution tools.
+- **Strictly read-only** access includes five bounded file tools and `workspaces`. Remote clients cannot write, patch, delete or execute shell commands.
 - **Three transports** share the local MCP dispatcher and interactive controls. Only `temp` and `perma` require Cloudflare infrastructure.
 - **Hardwired Local Security Fence:** Canonical `realpath` containment, live-reloaded `.gitignore` filtering, non-overridable secret denylist, binary rejection, and `git_diff` scrubbing enforced locally.
 - **In-memory forwarding** keeps payloads out of dirpeek cloud storage. Tunnel operators, proxies and clients have their own data handling policies.

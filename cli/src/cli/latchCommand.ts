@@ -1,6 +1,4 @@
-import path from "node:path";
 import { NEWLINE_CHAR, ZERO } from "../constants.js";
-import { createMcpDispatcher, type McpDispatcher } from "../mcp/dispatcher.js";
 import { createRelayClient } from "../relay/client.js";
 import {
   buildRelayMcpEndpointShape,
@@ -11,7 +9,6 @@ import { resolveEffectiveConfig } from "./config.js";
 import {
   CLI_EXIT_ERROR,
   CLI_EXIT_OK,
-  FILE_NOT_FOUND_CODE,
   SIGNAL_SIGINT,
   SIGNAL_SIGTERM,
   STATUS_LABEL_CONNECTED,
@@ -23,7 +20,6 @@ import {
   STATUS_LABEL_REVEAL,
   STATUS_LABEL_UNLATCH,
 } from "./constants.js";
-import { CliConfigError } from "./errors.js";
 import {
   formatAuditLine,
   formatStartupBanner,
@@ -39,6 +35,7 @@ import type {
   ResolvedDirpeekConfig,
   SignalRegistrar,
 } from "./types.js";
+import { createDispatcherForTarget } from "./workspaceTarget.js";
 
 export interface RunLatchCommandParams {
   readonly command: LatchCommandOptions;
@@ -57,20 +54,6 @@ function writeLine(stream: NodeJS.WritableStream, line: string): void {
   stream.write(`${line}${NEWLINE_CHAR}`);
 }
 
-async function createDispatcherForTarget(
-  targetDirectory: string,
-): Promise<McpDispatcher> {
-  try {
-    return await createMcpDispatcher(targetDirectory);
-  } catch (error) {
-    const nodeError = error as NodeJS.ErrnoException;
-    if (nodeError.code === FILE_NOT_FOUND_CODE) {
-      throw new CliConfigError(`Target directory not found: ${targetDirectory}`);
-    }
-    throw error;
-  }
-}
-
 export async function runLatchCommand(
   params: RunLatchCommandParams,
 ): Promise<number> {
@@ -82,16 +65,12 @@ export async function runLatchCommand(
       homeDir: params.homeDir,
     }));
 
-  const targetDirectory =
-    params.command.directory !== undefined
-      ? path.resolve(params.cwd, params.command.directory)
-      : params.cwd;
-
-  const dispatcher = await createDispatcherForTarget(targetDirectory);
+  const dispatcher = await createDispatcherForTarget(params.cwd, params.command);
   const buildRelayClient = params.createRelayClient ?? createRelayClient;
   const copyToClipboard = params.copyToClipboard ?? copyTextToClipboard;
   const stickyMcpUrl = buildRelayStickyMcpUrl(config.relayUrl, config.secret);
-  const mcpShape = buildRelayMcpEndpointShape(config.relayUrl);
+  const redact = (text: string) => redactSecretFromText(text, config.secret);
+  const mcpShape = redact(buildRelayMcpEndpointShape(config.relayUrl));
 
   return await new Promise<number>((resolve) => {
     let finished = false;
@@ -113,10 +92,14 @@ export async function runLatchCommand(
       relayUrl: config.relayUrl,
       secret: config.secret,
       dispatcher,
-      onConnected: () => {
+      workspaceExplicit: params.command.workspaceName !== undefined,
+      onConnected: (workspaceName) => {
         writeLine(
           params.io.stdout,
-          formatStatusLine(STATUS_LABEL_CONNECTED, "Relay session active"),
+          formatStatusLine(
+            STATUS_LABEL_CONNECTED,
+            `Relay session active (workspace: ${redact(workspaceName)})`,
+          ),
         );
       },
       onDisconnected: (info) => {
@@ -125,7 +108,7 @@ export async function runLatchCommand(
           params.io.stderr,
           formatStatusLine(
             STATUS_LABEL_DISCONNECTED,
-            redactSecretFromText(`code=${info.code}${reasonSuffix}`, config.secret),
+            redact(`code=${info.code}${reasonSuffix}`),
           ),
         );
       },
@@ -139,7 +122,7 @@ export async function runLatchCommand(
         );
       },
       onAuditEvent: (event) => {
-        writeLine(params.io.stdout, redactSecretFromText(formatAuditLine(event), config.secret));
+        writeLine(params.io.stdout, redact(formatAuditLine(event)));
       },
       onReplaced: (info) => {
         if (shuttingDown || finished) {
@@ -149,10 +132,24 @@ export async function runLatchCommand(
           params.io.stdout,
           formatStatusLine(
             STATUS_LABEL_REPLACED,
-            `Another dirpeek session latched onto the relay (close ${info.code}). Exiting cleanly.`,
+            `A newer session replaced this workspace (close ${info.code}). Exiting cleanly.`,
           ),
         );
         finish(CLI_EXIT_OK);
+      },
+      onWorkspaceConflict: ({ code, reason }) => {
+        if (shuttingDown || finished) {
+          return;
+        }
+        const guidance = reason.includes("--name") ? "" : " Choose another --name.";
+        writeLine(
+          params.io.stderr,
+          formatStatusLine(
+            STATUS_LABEL_ERROR,
+            redact(`Workspace conflict (close ${code}). ${reason}${guidance}`),
+          ),
+        );
+        finish(CLI_EXIT_ERROR);
       },
       onAuthFailed: (info) => {
         if (shuttingDown || finished) {
@@ -162,7 +159,7 @@ export async function runLatchCommand(
           params.io.stderr,
           formatStatusLine(
             STATUS_LABEL_ERROR,
-            `${info.message}. Run "dirpeek init" or verify DIRPEEK_SECRET.`,
+            `${redact(info.message)}. Run "dirpeek init" or verify DIRPEEK_SECRET.`,
           ),
         );
         finish(CLI_EXIT_ERROR);
@@ -175,7 +172,7 @@ export async function runLatchCommand(
           params.io.stderr,
           formatStatusLine(
             STATUS_LABEL_ERROR,
-            `${info.message}. Your Cloudflare relay Worker was not found — run "dirpeek perma reset" followed by "dirpeek perma" (or "dirpeek init").`,
+            `${redact(info.message)}. Your Cloudflare relay Worker was not found — run "dirpeek perma reset" followed by "dirpeek perma" (or "dirpeek init").`,
           ),
         );
         finish(CLI_EXIT_ERROR);
@@ -188,7 +185,7 @@ export async function runLatchCommand(
           params.io.stderr,
           formatStatusLine(
             STATUS_LABEL_ERROR,
-            redactSecretFromText(error.message, config.secret),
+            redact(error.message),
           ),
         );
       },
@@ -204,7 +201,7 @@ export async function runLatchCommand(
         params.io.stdout,
         formatStatusLine(
           STATUS_LABEL_UNLATCH,
-          `Received ${signal}, unlatching ${dispatcher.canonicalRoot}...`,
+          `Received ${signal}, unlatching ${redact(dispatcher.canonicalRoot)}...`,
         ),
       );
       void client.stop().finally(() => {
@@ -220,8 +217,10 @@ export async function runLatchCommand(
       params.io.stdout,
       formatStartupBanner({
         canonicalRoot: dispatcher.canonicalRoot,
+        workspaceName: dispatcher.workspaceName,
         relayUrl: config.relayUrl,
         wsUrl: client.wsUrl,
+        redact,
       }),
     );
 

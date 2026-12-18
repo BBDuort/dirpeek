@@ -15,17 +15,28 @@ import {
   HTTP_STATUS_NO_CONTENT,
   HTTP_STATUS_NOT_FOUND,
   HTTP_STATUS_OK,
+  HTTP_STATUS_PAYLOAD_TOO_LARGE,
+  HTTP_STATUS_SERVICE_UNAVAILABLE,
   HTTP_STATUS_UNAUTHORIZED,
   HTTP_STATUS_UPGRADE_REQUIRED,
+  INTERNAL_ERROR,
   JSON_RPC_VERSION,
+  MAX_RELAY_PAYLOAD_BYTES,
   RELAY_SECURITY_HEADERS,
   WEBSOCKET_UPGRADE_VALUE,
+  WORKSPACE_OFFLINE,
   type JsonRpcErrorResponse,
   type JsonRpcId,
   type JsonRpcResponse,
   type RelayHealthResponse,
 } from "@dirpeek/shared";
-import { HEADER_ALLOW } from "./constants.js";
+import {
+  ERROR_MESSAGE_RESPONSE_TOO_LARGE,
+  ERROR_MESSAGE_WORKSPACE_OFFLINE,
+  HEADER_ALLOW,
+} from "./constants.js";
+
+const encoder = new TextEncoder();
 
 function createSecurityHeaders(
   extra?: Record<string, string>,
@@ -113,17 +124,36 @@ export function createMcpAcceptedResponse(): Response {
   });
 }
 
-export function createMcpJsonResponse(
-  payload: JsonRpcResponse,
-  status: number = HTTP_STATUS_OK,
-): Response {
-  return new Response(JSON.stringify(payload), {
+function jsonResponse(body: Uint8Array<ArrayBuffer>, status: number): Response {
+  return new Response(body, {
     status,
     headers: createSecurityHeaders({
       [HEADER_CONTENT_TYPE]: CONTENT_TYPE_JSON,
       [HEADER_ACCESS_CONTROL_ALLOW_ORIGIN]: CORS_ALLOW_ORIGIN_ALL,
     }),
   });
+}
+
+export function createMcpJsonResponse(
+  payload: JsonRpcResponse,
+  status: number = HTTP_STATUS_OK,
+): Response {
+  const body = encoder.encode(JSON.stringify(payload));
+  if (body.byteLength <= MAX_RELAY_PAYLOAD_BYTES) {
+    return jsonResponse(body, status);
+  }
+  const error: JsonRpcErrorResponse = {
+    jsonrpc: JSON_RPC_VERSION,
+    id: payload.id,
+    error: { code: INTERNAL_ERROR, message: ERROR_MESSAGE_RESPONSE_TOO_LARGE },
+  };
+  const bounded = encoder.encode(JSON.stringify(error));
+  return jsonResponse(
+    bounded.byteLength <= MAX_RELAY_PAYLOAD_BYTES
+      ? bounded
+      : encoder.encode(JSON.stringify({ ...error, id: null })),
+    HTTP_STATUS_PAYLOAD_TOO_LARGE,
+  );
 }
 
 export function createMcpJsonRpcErrorResponse(
@@ -141,4 +171,16 @@ export function createMcpJsonRpcErrorResponse(
     },
   };
   return createMcpJsonResponse(errorResponse, status);
+}
+
+export function createWorkspaceOfflineResponse(id: JsonRpcId | undefined): Response {
+  if (id === undefined) {
+    return createMcpAcceptedResponse();
+  }
+  return createMcpJsonRpcErrorResponse(
+    id,
+    WORKSPACE_OFFLINE,
+    ERROR_MESSAGE_WORKSPACE_OFFLINE,
+    HTTP_STATUS_SERVICE_UNAVAILABLE,
+  );
 }
