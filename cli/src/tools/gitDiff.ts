@@ -44,6 +44,7 @@ import {
   runGitCommand,
   validateGitDiffRefs,
 } from "./gitRunner.js";
+import { collectFencedUntrackedDiffs } from "./gitUntracked.js";
 import { clipLineByCharLimit } from "./textPreview.js";
 
 function clampMaxBytes(maxBytes: number | undefined): number {
@@ -75,6 +76,7 @@ async function runUnifiedDiff(
   fence: WorkspaceFence,
   query: GitDiffQuery,
   maxBytes: number,
+  extraSections: readonly string[] = [],
 ) {
   const gitArgs = buildGitDiffArgs(query, "patch");
   let rawDiff: string;
@@ -144,7 +146,17 @@ async function runUnifiedDiff(
     allowedSections.push(section);
   }
 
-  const combinedDiff = allowedSections.join(NEWLINE_CHAR);
+  const sectionsToJoin = [...allowedSections];
+  if (extraSections.length > ZERO) {
+    const lastIndex = sectionsToJoin.length - ONE;
+    const lastSection = sectionsToJoin[lastIndex];
+    if (lastSection !== undefined && lastSection.endsWith(NEWLINE_CHAR)) {
+      sectionsToJoin[lastIndex] = lastSection.slice(ZERO, lastSection.length - ONE);
+    }
+    sectionsToJoin.push(...extraSections);
+  }
+
+  const combinedDiff = sectionsToJoin.join(NEWLINE_CHAR);
   const { text: boundedDiff, truncated } = truncateTextAtLineBoundary(
     combinedDiff,
     maxBytes,
@@ -226,7 +238,8 @@ export async function executeGitDiffTool(
   input: GitDiffToolInput = {},
 ): Promise<GitDiffToolOutput> {
   validateGitDiffRefs(input);
-  const { staged = false, baseRef, commit, statOnly } = input;
+  const { staged = false, baseRef, commit, statOnly, includeUntracked } = input;
+  const includeUntrackedEnabled = includeUntracked === true;
   const maxBytes = clampMaxBytes(input.maxBytes);
   const paths: string[] = [];
   for (const requestedPath of input.paths ?? []) {
@@ -238,6 +251,7 @@ export async function executeGitDiffTool(
     ...(baseRef !== undefined ? { baseRef } : {}),
     ...(commit !== undefined ? { commit } : {}),
     ...(statOnly !== undefined ? { statOnly } : {}),
+    ...(includeUntrackedEnabled ? { includeUntracked: true } : {}),
   };
   if (!(await isInsideGitWorkTree(fence.canonicalRoot))) {
     return {
@@ -264,6 +278,39 @@ export async function executeGitDiffTool(
   const commitInfo = query.commitHash
     ? await readCommitInfo(fence.canonicalRoot, query.commitHash)
     : undefined;
+  if (includeUntrackedEnabled) {
+    const untracked = await collectFencedUntrackedDiffs(fence, paths, {
+      includePatch: !statOnly,
+    });
+    const result = statOnly
+      ? await collectFencedDiffStat(fence, {
+          ...query,
+          maxBytes,
+          extraEntries: untracked.entries.map((entry) => ({
+            path: entry.path,
+            addedCount: entry.lineCount,
+          })),
+        })
+      : await runUnifiedDiff(
+          fence,
+          query,
+          maxBytes,
+          untracked.entries.map((entry) => entry.patch ?? ""),
+        );
+    const diff = "diffStat" in result ? result.diffStat : result.diff;
+
+    return {
+      isGitRepository: true,
+      ...mode,
+      ...(commitInfo ? { commitInfo } : {}),
+      diff,
+      truncated: result.truncated || untracked.truncated,
+      byteLength: Buffer.byteLength(diff, UTF8_ENCODING),
+      excludedFiles: result.excludedFiles + untracked.excludedFiles,
+      untrackedFiles: untracked.untrackedFiles,
+    };
+  }
+
   const result = statOnly
     ? await collectFencedDiffStat(fence, { ...query, maxBytes })
     : await runUnifiedDiff(fence, query, maxBytes);

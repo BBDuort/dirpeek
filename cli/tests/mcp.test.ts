@@ -308,20 +308,37 @@ describe("MCP JSON-RPC dispatcher", () => {
     expect(treeDef?.inputSchema.properties["includeGit"]?.type).toBe("boolean");
 
     const searchDef = listResult.tools.find((tool) => tool.name === "search");
+    expect(searchDef?.inputSchema.properties["ignoreCase"]).toMatchObject({
+      type: "boolean",
+      default: false,
+    });
     expect(searchDef?.inputSchema.properties["glob"]?.type).toBe("string");
     expect(searchDef?.inputSchema.properties["filesOnly"]?.type).toBe("boolean");
 
     const readDef = listResult.tools.find((tool) => tool.name === "read_lines");
     expect(readDef?.inputSchema.properties["lineNumbers"]).toMatchObject({ type: "boolean", default: true });
     expect(readDef?.inputSchema.properties["items"]?.items).toMatchObject({
-      properties: { symbol: { type: "string" } },
+      properties: {
+        symbol: { type: "string" },
+        endLine: {
+          type: "integer",
+          minimum: FIRST_LINE_NUMBER,
+          description: expect.stringMatching(/clamps to EOF/i),
+        },
+      },
     });
     const diffDef = listResult.tools.find((tool) => tool.name === "git_diff");
     expect(diffDef?.inputSchema.properties["commit"]?.type).toBe("string");
     expect(diffDef?.inputSchema.properties["baseRef"]?.type).toBe("string");
     expect(diffDef?.inputSchema.properties["statOnly"]?.type).toBe("boolean");
+    expect(diffDef?.inputSchema.properties["includeUntracked"]).toMatchObject({
+      type: "boolean",
+      default: false,
+      description: expect.stringMatching(/synthetic.*untracked|untracked.*synthetic/i),
+    });
 
     const outlineDef = listResult.tools.find((tool) => tool.name === "outline");
+    expect(outlineDef?.description).toMatch(/Luau/);
     expect(outlineDef?.description).toMatch(/Markdown.*\.md.*\.markdown/);
     expect(outlineDef?.inputSchema.properties["subpath"]?.type).toBe("string");
     expect(outlineDef?.inputSchema.properties["glob"]?.type).toBe("string");
@@ -435,6 +452,59 @@ describe("MCP JSON-RPC dispatcher", () => {
     })) as JsonRpcErrorResponse;
     expect(badStatOnlyType.error.code).toBe(INVALID_PARAMS);
 
+    const badIncludeUntrackedType = (await dispatcher.dispatch({
+      jsonrpc: JSON_RPC_VERSION,
+      id: "bad-diff-7",
+      method: "tools/call",
+      params: {
+        name: "git_diff",
+        arguments: { includeUntracked: "true" },
+      },
+    })) as JsonRpcErrorResponse;
+    expect(badIncludeUntrackedType.error.code).toBe(INVALID_PARAMS);
+
+    const stagedAndUntracked = (await dispatcher.dispatch({
+      jsonrpc: JSON_RPC_VERSION,
+      id: "bad-diff-8",
+      method: "tools/call",
+      params: {
+        name: "git_diff",
+        arguments: { staged: true, includeUntracked: true },
+      },
+    })) as JsonRpcErrorResponse;
+    expect(stagedAndUntracked.error.code).toBe(INVALID_PARAMS);
+
+    const commitAndUntracked = (await dispatcher.dispatch({
+      jsonrpc: JSON_RPC_VERSION,
+      id: "bad-diff-9",
+      method: "tools/call",
+      params: {
+        name: "git_diff",
+        arguments: { commit: "HEAD", includeUntracked: true },
+      },
+    })) as JsonRpcErrorResponse;
+    expect(commitAndUntracked.error.code).toBe(INVALID_PARAMS);
+
+    await writeWorkspaceFile(ws.root, "src/fresh.ts", "export const fresh = 1;\n");
+    const includeUntrackedResp = (await dispatcher.dispatch({
+      jsonrpc: JSON_RPC_VERSION,
+      id: "diff-untracked-1",
+      method: "tools/call",
+      params: {
+        name: "git_diff",
+        arguments: { includeUntracked: true },
+      },
+    })) as JsonRpcSuccessResponse;
+    const includeUntrackedCall = includeUntrackedResp.result as McpToolCallResult;
+    expect(includeUntrackedCall.isError).toBeUndefined();
+    const includeUntrackedText = includeUntrackedCall.content[ZERO]?.text ?? "";
+    expect(includeUntrackedText).toContain("[includeUntracked]");
+    expect(includeUntrackedText).toContain("diff --git a/src/fresh.ts b/src/fresh.ts");
+    expect(includeUntrackedText).toContain("new file mode 100644");
+    expect(includeUntrackedText).toContain("@@ -0,0 +1,1 @@");
+    expect(includeUntrackedText).toContain("+export const fresh = 1;");
+    expect(includeUntrackedText).not.toContain("\nuntracked:");
+
     const badSearchGlob = (await dispatcher.dispatch({
       jsonrpc: JSON_RPC_VERSION,
       id: "bad-search-glob",
@@ -456,6 +526,17 @@ describe("MCP JSON-RPC dispatcher", () => {
       },
     })) as JsonRpcErrorResponse;
     expect(badSearchFilesOnly.error.code).toBe(INVALID_PARAMS);
+
+    const badSearchIgnoreCase = (await dispatcher.dispatch({
+      jsonrpc: JSON_RPC_VERSION,
+      id: "bad-search-ignore-case",
+      method: "tools/call",
+      params: {
+        name: "search",
+        arguments: { pattern: "ok", ignoreCase: "yes" },
+      },
+    })) as JsonRpcErrorResponse;
+    expect(badSearchIgnoreCase.error.code).toBe(INVALID_PARAMS);
 
     const badOutlineParam = (await dispatcher.dispatch({
       jsonrpc: JSON_RPC_VERSION,
@@ -502,6 +583,21 @@ describe("MCP JSON-RPC dispatcher", () => {
     const searchFilesOnlyCall = searchFilesOnlyResp.result as McpToolCallResult;
     expect(searchFilesOnlyCall.isError).toBeUndefined();
     expect(searchFilesOnlyCall.content[ZERO]?.text).toBe("src/index.ts (1 match, first L1)");
+
+    const searchIgnoreCaseResp = (await dispatcher.dispatch({
+      jsonrpc: JSON_RPC_VERSION,
+      id: "search-ignore-case",
+      method: "tools/call",
+      params: {
+        name: "search",
+        arguments: { pattern: "OK", ignoreCase: true, subpath: "src/index.ts" },
+      },
+    })) as JsonRpcSuccessResponse;
+    const searchIgnoreCaseCall = searchIgnoreCaseResp.result as McpToolCallResult;
+    expect(searchIgnoreCaseCall.isError).toBeUndefined();
+    expect(searchIgnoreCaseCall.content[ZERO]?.text).toBe(
+      "=== src/index.ts ===\nL1* export const ok = true;",
+    );
   });
 
   it("keeps a plain-text read and its continuation within DEFAULT_RESPONSE_BYTE_BUDGET", async () => {

@@ -686,6 +686,7 @@ describe("bounded read-only tools", () => {
         name: TOOL_SEARCH,
         arguments: {
           pattern: "TOP_SECRET_QUERY_PATTERN",
+          ignoreCase: true,
           subpath: "src",
           glob: "*.{ts,tsx}",
           filesOnly: true,
@@ -695,10 +696,26 @@ describe("bounded read-only tools", () => {
     });
     expect(searchAudit.toolName).toBe(TOOL_SEARCH);
     expect(searchAudit.summary).toContain("subpath=src");
+    expect(searchAudit.summary).toContain("ignoreCase=true");
     expect(searchAudit.summary).toContain("glob=*.{ts,tsx}");
     expect(searchAudit.summary).toContain("filesOnly=true");
     expect(searchAudit.summary).toContain("maxHits=10");
     expect(searchAudit.summary).not.toContain("TOP_SECRET_QUERY_PATTERN");
+
+    const defaultCaseAudit = extractAuditMetadata({
+      jsonrpc: JSON_RPC_VERSION,
+      id: 1,
+      method: MCP_METHOD_TOOLS_CALL,
+      params: {
+        name: TOOL_SEARCH,
+        arguments: {
+          pattern: "TOP_SECRET_QUERY_PATTERN",
+          ignoreCase: false,
+        },
+      },
+    });
+    expect(defaultCaseAudit.summary).not.toContain("ignoreCase=");
+    expect(defaultCaseAudit.summary).not.toContain("TOP_SECRET_QUERY_PATTERN");
 
     const treeAudit = extractAuditMetadata({
       jsonrpc: JSON_RPC_VERSION,
@@ -948,6 +965,18 @@ describe("bounded read-only tools", () => {
     expect(deepHunk?.content.length).toBeLessThanOrEqual(MAX_SEARCH_LINE_CHARS);
     expect(deepHunk?.content).toContain("DEEP_NEEDLE_TOKEN");
 
+    const ignoreCaseDeepResult = await executeSearchTool(fence, {
+      pattern: "deep_needle_token",
+      ignoreCase: true,
+      subpath: "minified-deep.ts",
+      contextLines: ZERO,
+    });
+    expect(ignoreCaseDeepResult.hitCount).toBe(ONE);
+    const ignoreCaseDeepHunk = ignoreCaseDeepResult.matches[ZERO]?.hunks[ZERO];
+    expect(ignoreCaseDeepHunk?.lineTruncated).toBe(true);
+    expect(ignoreCaseDeepHunk?.content.length).toBeLessThanOrEqual(MAX_SEARCH_LINE_CHARS);
+    expect(ignoreCaseDeepHunk?.content).toContain("DEEP_NEEDLE_TOKEN");
+
     const budgetWs = await makeWorkspace();
     const longCtx = "c".repeat(BUDGET_FILL_CONTEXT_LINE_CHARS);
     const blocks: string[] = [];
@@ -981,6 +1010,101 @@ describe("bounded read-only tools", () => {
       fullContextSpanLines,
     );
     expect(lastHunk?.content).toContain("TARGET_BUDGET_HIT_");
+  });
+
+  it("search supports ignoreCase in literal, regex, and filesOnly modes while keeping case-sensitive default and preserving line casing", async () => {
+    const ws = await makeWorkspace();
+    await writeWorkspaceFile(
+      ws.root,
+      "src/mixed.ts",
+      [
+        "export const MixedNeedle = 1;",
+        "export const OTHER = 2;",
+        "export const mixedneedle = 3;",
+        "export const MIXEDNEEDLE = 4;",
+      ].join("\n"),
+    );
+    await writeWorkspaceFile(ws.root, "src/second.ts", "const label = 'MixedNeedle';\n");
+
+    const fence = await createWorkspaceFence(ws.root);
+
+    const defaultLiteral = await executeSearchTool(fence, {
+      pattern: "mixedneedle",
+      contextLines: ZERO,
+    });
+    expect(defaultLiteral.hitCount).toBe(ONE);
+    expect(defaultLiteral.matches[ZERO]?.hunks[ZERO]?.matchLines).toEqual([THREE]);
+
+    const explicitFalseLiteral = await executeSearchTool(fence, {
+      pattern: "mixedneedle",
+      ignoreCase: false,
+      contextLines: ZERO,
+    });
+    expect(explicitFalseLiteral.hitCount).toBe(ONE);
+
+    const insensitiveLiteral = await executeSearchTool(fence, {
+      pattern: "mixedneedle",
+      ignoreCase: true,
+      contextLines: ZERO,
+    });
+    expect(insensitiveLiteral.hitCount).toBe(FOUR);
+    expect(insensitiveLiteral.matches[ZERO]?.hunks).toEqual([
+      {
+        startLine: ONE,
+        endLine: ONE,
+        matchLines: [ONE],
+        content: "export const MixedNeedle = 1;",
+      },
+      {
+        startLine: THREE,
+        endLine: FOUR,
+        matchLines: [THREE, FOUR],
+        content: ["export const mixedneedle = 3;", "export const MIXEDNEEDLE = 4;"].join("\n"),
+      },
+    ]);
+    expect(insensitiveLiteral.matches[ONE]?.hunks[ZERO]?.content).toBe(
+      "const label = 'MixedNeedle';",
+    );
+
+    const defaultRegex = await executeSearchTool(fence, {
+      pattern: "^export const mixedneedle = \\d+;$",
+      mode: "regex",
+      contextLines: ZERO,
+    });
+    expect(defaultRegex.hitCount).toBe(ONE);
+
+    const insensitiveRegex = await executeSearchTool(fence, {
+      pattern: "^export const mixedneedle = \\d+;$",
+      mode: "regex",
+      ignoreCase: true,
+      contextLines: ZERO,
+    });
+    expect(insensitiveRegex.hitCount).toBe(THREE);
+    expect(insensitiveRegex.matches[ZERO]?.hunks).toEqual([
+      {
+        startLine: ONE,
+        endLine: ONE,
+        matchLines: [ONE],
+        content: "export const MixedNeedle = 1;",
+      },
+      {
+        startLine: THREE,
+        endLine: FOUR,
+        matchLines: [THREE, FOUR],
+        content: ["export const mixedneedle = 3;", "export const MIXEDNEEDLE = 4;"].join("\n"),
+      },
+    ]);
+
+    const filesOnlyInsensitive = await executeSearchTool(fence, {
+      pattern: "MIXEDNEEDLE",
+      ignoreCase: true,
+      filesOnly: true,
+    });
+    expect(filesOnlyInsensitive.hitCount).toBe(FOUR);
+    expect(filesOnlyInsensitive.files).toEqual([
+      { path: "src/mixed.ts", matchCount: THREE, firstLineNumber: ONE },
+      { path: "src/second.ts", matchCount: ONE, firstLineNumber: ONE },
+    ]);
   });
 
   it("read_lines returns a UTF-8-safe clipped preview with continuation for 70 KB single lines without empty batches", async () => {

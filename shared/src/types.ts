@@ -156,6 +156,7 @@ export type SearchMode = "literal" | "regex";
 export interface SearchToolInput {
   pattern: string;
   mode?: SearchMode;
+  ignoreCase?: boolean;
   subpath?: string;
   glob?: string;
   filesOnly?: boolean;
@@ -229,6 +230,7 @@ export interface GitDiffToolInput {
   baseRef?: string;
   commit?: string;
   statOnly?: boolean;
+  includeUntracked?: boolean;
   paths?: readonly string[];
   maxBytes?: number;
 }
@@ -244,6 +246,7 @@ export interface GitDiffToolOutput {
   commit?: string;
   commitInfo?: GitCommitInfo;
   statOnly?: boolean;
+  includeUntracked?: boolean;
   diff: string;
   truncated: boolean;
   byteLength: number;

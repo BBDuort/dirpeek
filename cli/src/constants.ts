@@ -45,6 +45,11 @@ export const GIT_FLAG_DST_PREFIX_B = "--dst-prefix=b/";
 export const GIT_DIFF_SRC_PREFIX = "a/";
 export const GIT_DIFF_DST_PREFIX = "b/";
 export const GIT_DIFF_HUNK_HEADER_PREFIX = "@@ ";
+export const GIT_DIFF_NEW_FILE_MODE_LINE = "new file mode 100644";
+export const GIT_DIFF_NEW_FILE_HUNK_PREFIX = "@@ -0,0 +1,";
+export const GIT_DIFF_HUNK_SUFFIX = " @@";
+export const GIT_DIFF_ADDED_LINE_PREFIX = "+";
+export const GIT_DIFF_NO_NEWLINE_LINE = "\\ No newline at end of file";
 export const GIT_DIFF_OLD_FILE_PREFIX = "--- ";
 export const GIT_DIFF_NEW_FILE_PREFIX = "+++ ";
 export const GIT_DIFF_DEV_NULL_PATH = "/dev/null";
@@ -112,6 +117,8 @@ export const ESCAPE_UNICODE8_SLICE_LENGTH = 8;
 export const MIN_QUOTED_TOKEN_LENGTH = 2;
 
 export const SEARCH_REGEX_TIMEOUT_MS = 2000;
+export const SEARCH_REGEX_FLAGS_DEFAULT = "";
+export const SEARCH_REGEX_FLAGS_IGNORE_CASE = "i";
 export const ERROR_MESSAGE_INTERNAL_WORKSPACE_READ =
   "Internal workspace read error";
 export const ERROR_MESSAGE_SEARCH_REGEX_TIMEOUT =
