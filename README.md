@@ -1,10 +1,10 @@
 # dirpeek
 
-Give a local or web AI assistant **read-only MCP access** to a folder. The assistant can inspect a tree, find symbols, search text, read selected lines and review Git changes without uploading a repository snapshot.
+**dirpeek** is a strictly read-only Model Context Protocol (MCP) CLI and relay that gives local or web AI assistants (Gemini, ChatGPT, Claude) safe, bounded access to a local folder. The assistant can inspect a tree, find symbols, search text, read selected lines, and review Git changes without uploading a repository snapshot.
 
 Choose `dirpeek serve` for localhost or your own HTTPS tunnel, `dirpeek temp` for a one-time Cloudflare Quick Tunnel, or `dirpeek perma` for a reusable Cloudflare relay. All three enforce the same local file restrictions.
 
-**v0.8.0 — Multi-Workspace Latching.** Share several folders through one sticky URL with `dirpeek perma`. Call `workspaces` to list them and pass `workspace` to select one. If you already run a relay, follow the [v0.8.0 upgrade steps](#upgrading-to-v080) before sharing multiple folders.
+**v0.9.0 — Tool Ergonomics.** Adds `ignoreCase` to `search`, fenced `includeUntracked` patches and stats to `git_diff`, `endLine` EOF clamping clarification on `read_lines`, and Luau in the `outline` schema description. Multi-Workspace Latching from v0.8.0 stays intact. Upgrading from v0.8.0 needs no relay redeploy — see [Upgrading to v0.9.0](#upgrading-to-v090). If upgrading from an older relay, follow the [v0.8.0 upgrade steps](#upgrading-to-v080).
 
 ## 30-Second Quickstart
 
@@ -91,7 +91,7 @@ All three modes accept `--name <alias>` or `--name=<alias>` with 1–64 ASCII le
 
 For aliases starting with `-`, use `--name=-alias`. The management subcommands `perma update`, `perma rotate` and `perma reset` do not accept `--name` in either position. To share a folder with one of those names, give its path, for example `dirpeek perma ./update --name docs`.
 
-**Treat the sticky URL as an operator-only credential.** In v0.8.0, `/mcp` and `/ws` share `DIRPEEK_SECRET`. Anyone with the URL can read every latched workspace and connect or replace relay sessions. Use only trusted connectors and choose aliases that are safe to share. Stop each session when you finish.
+**Treat the sticky URL as an operator-only credential.** Since v0.8.0, `/mcp` and `/ws` share `DIRPEEK_SECRET`. Anyone with the URL can read every latched workspace and connect or replace relay sessions. Use only trusted connectors and choose aliases that are safe to share. Stop each session when you finish.
 
 **Existing managed relays** need a one-time `dirpeek perma update` for multi-workspace routing. Restart the CLI sessions and refresh the MCP connector to load the new schemas. The sticky URL and secret stay the same.
 
@@ -159,9 +159,9 @@ All three transports return the same plain text. Headers identify files, and bri
 | `workspaces` | Lists the currently latched names, one per line. Returns an empty-state message when the relay has no sessions. |
 | `tree` | Filter files and ancestors with a POSIX `glob`. Folded directories count all allowed direct children. `includeStats` adds bytes and text line counts, with size alone for binary or oversized files. `includeGit` appends a fenced `[git]` block with branch, head, status, diff stats, recent commits and any `incomplete` or unavailable flags. |
 | `outline` | Each `=== path [language] ===` section lists signatures and 1-based ranges for TS/JS/TSX/JSX, Python, Rust, Lua/Luau, Go, C/C++, Kotlin (`.kt`, `.kts`), Java (`.java`) and C# (`.cs`). Markdown (`.md`, `.markdown`) shows ATX headings outside code fences, without prose. `includeImports: true` adds distinct dependency targets for code only. `skipped=N` counts skipped files. |
-| `search` | Search allowed text by literal or regex, optionally filtered by POSIX `glob`. Under each `=== path ===`, `L12* ` marks a hit and `L13: ` marks context. `---` separates gaps. Previews are bounded and context is trimmed before hits. `filesOnly: true` gives lines like `src/app.ts (2 matches, first L12)`. |
-| `read_lines` | Request up to eight inclusive ranges, named declarations or Markdown sections. Headers like `=== src/app.ts#run [L3-8/20] ===` give the range and file length. `lineNumbers: false` removes the default `L<n>: ` labels. `lineTruncated` and `oversized=L3` flag previews. Resume at `nextStartLine` without `symbol` and resubmit any `remainingItems`. |
-| `git_diff` | Inspect working changes, the index (`staged: true`), a revision against the working tree (`baseRef`), or one `commit`. Optionally add literal `paths` and `statOnly`. A header gives active options, commit details and any `excluded=N` count. Only the default working comparison can include an `untracked:` section. |
+| `search` | Search allowed text by literal or regex (`ignoreCase: true` for case-insensitive matching, default `false`), optionally filtered by POSIX `glob`. Under each `=== path ===`, `L12* ` marks a hit and `L13: ` marks context. `---` separates gaps. Previews are bounded and context is trimmed before hits. `filesOnly: true` gives lines like `src/app.ts (2 matches, first L12)`. |
+| `read_lines` | Request up to eight inclusive ranges (`endLine` clamps to EOF), named declarations or Markdown sections. Headers like `=== src/app.ts#run [L3-8/20] ===` give the range and file length. `lineNumbers: false` removes the default `L<n>: ` labels. `lineTruncated` and `oversized=L3` flag previews. Resume at `nextStartLine` without `symbol` and resubmit any `remainingItems`. |
+| `git_diff` | Inspect working changes, the index (`staged: true`), a revision against the working tree (`baseRef`), or one `commit`. Optionally add literal `paths`, `statOnly` and `includeUntracked` (default `false`). When `includeUntracked: true`, working-tree and `baseRef` modes emit synthetic unified `new file` patches or merged `statOnly` counts for fenced untracked text files, bounded by `maxBytes` and omitting the trailing `untracked:` list; disallowed with `staged: true` or `commit`. A header gives active options, commit details and any `excluded=N` count. |
 
 In a multi-item `read_lines` request, missing or blocked files and failed symbol lookups appear as inline `[error]` blocks alongside successful reads. Check each block because `isError` is set only when the entire batch has finished and every item failed.
 
@@ -247,6 +247,12 @@ Config is stored in your platform's user config directory (`0600` permissions on
 ---
 
 ## Upgrading
+
+### Upgrading to v0.9.0
+
+1. Pull the v0.9.0 changes and run `npm run build` from the repository root.
+2. Restart your CLI sessions and **refresh the MCP connector** to pick up `search` `ignoreCase`, `git_diff` `includeUntracked`, the `read_lines` `endLine` EOF clamping description, and Luau in the `outline` schema description.
+3. **`relay/src/**` did not change in v0.9.0.** Existing `v0.8.0` Cloudflare relay Workers do **not** require `dirpeek perma update`.
 
 ### Upgrading to v0.8.0
 

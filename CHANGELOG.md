@@ -4,6 +4,22 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 ## [Unreleased]
 
+## [v0.9.0] - 2026-12-29
+
+### Added
+
+- `search` adds optional `ignoreCase` (default `false`) for case-insensitive literal and regex-worker matching, with `ignoreCase=true` surfaced in the masked local audit summary.
+- `git_diff` adds optional `includeUntracked` (default `false`) in working-tree and `baseRef` modes to emit synthetic unified `new file mode 100644` patches or merged `statOnly` counts for fenced untracked text files, bounded by `maxBytes`, omitting the trailing `untracked:` list when enabled, and surfacing `includeUntracked=true` in the masked local audit summary. Rejected when combined with `staged: true` or `commit`.
+
+### Changed
+
+- Clarified MCP tool schemas: `read_lines` `endLine` documents EOF clamping, and `outline` explicitly lists Luau among supported languages alongside TS/JS, Python, Rust, Go, C/C++, Kotlin, Java, C#, and Markdown ATX headings.
+- Aligned package manifests, lockfile workspace versions, `SERVER_VERSION`, and documentation (`README.md`, `ARCHITECTURE.md`, `SECURITY.md`) to `0.9.0`, adding an `Upgrading to v0.9.0` section and `gitUntracked` module coverage. **`relay/src/**` is unchanged; existing `v0.8.0` Cloudflare relay Workers do not require `dirpeek perma update`.**
+
+### Security
+
+- `git_diff` `includeUntracked: true` routes every candidate through `WorkspaceFence.assertReadableTextFile` (canonical containment, lexical and canonical secret denylist and `.gitignore`, regular-file check, `MAX_SCANNABLE_FILE_BYTES`, and binary extension/NUL/control/UTF-8 sniffing) before reading content, increments `excludedFiles` on fence rejection, and preserves the strictly read-only invariant.
+
 ## [v0.8.0] - 2026-12-19
 
 ### Added

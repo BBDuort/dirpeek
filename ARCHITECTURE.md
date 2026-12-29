@@ -2,9 +2,9 @@
 
 Each local Node process owns one workspace through `McpDispatcher` and `WorkspaceFence`. Multiple `dirpeek perma` processes can share a relay. The local operator selects the folder each process exposes. MCP clients get six read-only tools. Remote writes, patches, deletes, shell execution and credential management remain unavailable.
 
-**v0.8.0 — Multi-Workspace Latching.** Package versions and `SERVER_VERSION` are `0.8.0`. See [setup](README.md), [security](SECURITY.md) and [history](CHANGELOG.md).
+**v0.9.0 — Tool Ergonomics.** Package versions and `SERVER_VERSION` are `0.9.0`. See [setup](README.md), [security](SECURITY.md) and [history](CHANGELOG.md).
 
-For the [v0.8.0 upgrade](README.md#upgrading-to-v080), rebuild the CLI and run `dirpeek perma update` once on existing managed Cloudflare relays to enable multi-workspace routing. The sticky URL and secret stay unchanged. Restart sessions and refresh the MCP connector to load `workspaces` and the `workspace` parameter.
+For the [v0.9.0 upgrade](README.md#upgrading-to-v090), rebuild the CLI, restart sessions and refresh the MCP connector. `relay/src/**` is unchanged, so existing `v0.8.0` managed Cloudflare relays do not require `dirpeek perma update`. For older relays, follow the [v0.8.0 upgrade](README.md#upgrading-to-v080).
 
 ## Module map
 
@@ -22,7 +22,7 @@ Paths below are relative to each package's `src/`. File names omit `.ts`.
 | --- | --- |
 | `mcp/` | `dispatcher` routes calls. `schemas` publishes `MCP_TOOL_DEFINITIONS` and re-exports runtime checks in `validators`. `present` and `presentSearch` format typed results. `presentBudget` bounds tree and diff text. |
 | `security/` | `workspaceFence` combines `pathGuard`, `secretDenylist`, `ignoreFilter` and `binaryGuard` for direct reads and sorted directory walks. |
-| `tools/` | `tree`, `treeWalk`, `treeGit`. `search` uses `regexWorker`. `readLines` uses `readSymbols`. `gitDiff` uses `gitDiffArgs`, `gitPatch`, `gitRunner` and `gitFence`. Helpers include `bounds`, `glob`, `lineSplitter` and `textPreview`. |
+| `tools/` | `tree`, `treeWalk`, `treeGit`. `search` uses `regexWorker`. `readLines` uses `readSymbols`. `gitDiff` uses `gitDiffArgs`, `gitPatch`, `gitRunner`, `gitFence` and `gitUntracked`. Helpers include `bounds`, `glob`, `lineSplitter` and `textPreview`. |
 | `tools/outline/` | `index` dispatches by `language` and `constants`, including `extractKotlin`, `extractJava` and `extractCSharp`. `stripper` aligns lines for code extractors and `imports`. `braceScopes` tracks bodies. `extractMarkdown` reads raw lines. `format` budgets output. |
 | `temp/` | `server`, `auth`, `payload` and `responses` implement loopback HTTP for both local modes. `cloudflaredInstaller`, `tunnelRunner` and `tunnelOutput` manage Quick Tunnels. |
 | `relay/` | `client` owns outbound WebSocket state. `url` builds endpoints and auth headers, `envelopes` checks frames, `backoff` schedules retries and `audit` builds local request summaries. |
@@ -45,9 +45,9 @@ The table describes the **local TypeScript executors**. A `?` marks an optional 
 | Tool | Input | Local result fields |
 | --- | --- | --- |
 | `tree` | `subpath?`, `glob?`, `depth?=4` (0–8), `maxEntries?=200` (1–500), `includeStats?`, `includeGit?` | `root, tree, entryCount, truncated, byteLength, git?: TreeGitInfo` |
-| `search` | `pattern` (1–256), `mode?=literal` or `regex`, `subpath?`, `glob?`, `filesOnly?`, `contextLines?=2` (0–5), `maxHits?=50` (1–100) | `matches: [{path, hunks: [{startLine, endLine, matchLines, content, lineTruncated?}]}], files?, hitCount, scannedFiles, truncated, byteLength` |
-| `read_lines` | `lineNumbers?=true`, `items: [{path, symbol?, startLine?, endLine?}]` (1–8) | `items: [{path, symbol?, error?, startLine, endLine, totalLines, content, truncated, lineTruncated?, oversizedLines?, nextStartLine?}], truncated, remainingItems, byteLength` |
-| `git_diff` | `staged?`, `baseRef?`, `commit?`, `statOnly?`, `paths?: string[]`, `maxBytes?=65536` (1–98304) | `isGitRepository, staged, baseRef?, commit?, commitInfo?: {hash, subject, date}, statOnly?, diff, truncated, byteLength, excludedFiles, untrackedFiles?, message?` |
+| `search` | `pattern` (1–256), `mode?=literal` or `regex`, `ignoreCase?`, `subpath?`, `glob?`, `filesOnly?`, `contextLines?=2` (0–5), `maxHits?=50` (1–100) | `matches: [{path, hunks: [{startLine, endLine, matchLines, content, lineTruncated?}]}], files?, hitCount, scannedFiles, truncated, byteLength` |
+| `read_lines` | `lineNumbers?=true`, `items: [{path, symbol?, startLine?, endLine?}]` (1–8; `endLine` clamps to EOF) | `items: [{path, symbol?, error?, startLine, endLine, totalLines, content, truncated, lineTruncated?, oversizedLines?, nextStartLine?}], truncated, remainingItems, byteLength` |
+| `git_diff` | `staged?`, `baseRef?`, `commit?`, `statOnly?`, `includeUntracked?`, `paths?: string[]`, `maxBytes?=65536` (1–98304) | `isGitRepository, staged, baseRef?, commit?, commitInfo?: {hash, subject, date}, statOnly?, includeUntracked?, diff, truncated, byteLength, excludedFiles, untrackedFiles?, message?` |
 | `outline` | `subpath?`, `glob?`, `maxFiles?=30` (1–100), `includeImports?` | `outline, fileCount, skippedFiles, truncated, byteLength` |
 
 ### MCP text presentation
@@ -58,7 +58,7 @@ Presenters use only the fields returned by the fenced executors. They omit `byte
 - `search` groups hits under `=== path ===`. `L<n>* ` marks a hit, `L<n>: ` marks context and `---` separates gaps. Clipped hunks carry `[line truncated]`. A truncation footer counts displayed hits and scanned files. `filesOnly` gives counts and first lines per path. Empty results report the scan count.
 - `read_lines` prefixes content with `=== path#symbol [Lstart-end/total] ===`, omitting `#symbol` for ranges. Headers carry `nextStartLine`, `lineTruncated` and `oversized=L<n>` when applicable. Empty content shows `(empty)`. A batch footer reports pending `remainingItems` or otherwise unmarked truncation.
   Multi-item reads preserve successful items and show fence or symbol failures as `=== path#symbol [error] ===` followed by the message. The dispatcher sets `isError` for a batch only when every item failed and `remainingItems` is zero.
-- `git_diff` shows a non-repository message or the patch/stat text with optional comparison metadata, exclusions, `untracked:` paths and truncation. The header omits the short hash when it matches the requested commit ignoring case. An empty comparison shows `(no changes)`.
+- `git_diff` shows a non-repository message or the patch/stat text with optional comparison metadata (`statOnly`, `includeUntracked`), exclusions, trailing `untracked:` paths (omitted when `includeUntracked` is true) and truncation. The header omits the short hash when it matches the requested commit ignoring case. An empty comparison shows `(no changes)`.
 - `outline` preserves formatted sections or reports no symbols. A single status line summarizes truncation and skipped files, inline for an empty result.
 
 ### Limits and execution
@@ -69,11 +69,11 @@ The compact read and outline formats fit inside their serialized budgets. If sea
 
 - **Globs** accept `*`, `?`, `**` and simple brace groups. Reject blank, control-bearing, malformed or over-256-character patterns. Slash-free patterns match basenames. Slashes select workspace-relative POSIX paths and `./` anchors at the root.
 - **Tree** walks sorted entries depth first. Depth zero shows only the root. Globs keep matches and ancestors, searching below display depth if needed. Folded counts include all allowed direct children. Stats count LF bytes plus an unterminated final line, size only for binary or oversized files. Subpath-scoped Git reports repository presence, branch, head, detached state, up to 100 status entries, excluded count, 4,096 stat bytes, five recent commits and truncation. Failures set `incomplete` and `statusUnavailable`, `diffStatUnavailable` or `recentCommitsUnavailable`.
-- **Search** matches lines literally on the main thread or by regex in a terminable worker (2 s deadline). Merge overlapping context per file, clip previews to 500 characters and trim context first. `filesOnly` limits files, returning empty `matches` and `files` with `path, matchCount, firstLineNumber`.
+- **Search** matches lines literally on the main thread or by regex in a terminable worker (2 s deadline), with optional `ignoreCase` (default `false`; lowercase comparison for literal, `"i"` flag in the regex worker). Merge overlapping context per file, clip previews to 500 characters and trim context first. `filesOnly` limits files, returning empty `matches` and `files` with `path, matchCount, firstLineNumber`.
 - **Outline** emits `=== path [language] ===` and whole lines like `L10-42 ## Usage`. Single numbers denote one-line or unknown ranges. Supports TS/JS including JSX/TSX, Python, Rust, Lua/Luau, Go, C/C++, Kotlin (`.kt`, `.kts`), Java (`.java`) and C# (`.cs`). Target TS declaration files explicitly. Count binary, oversized and unsupported files as skipped. Cap each file at 100 symbols and 30 distinct imports in source order (256 characters each, never loaded). Mark partial files `[truncated]` and flag any overflow.
 - **Markdown** (`.md`, `.markdown`) yields `section` symbols from `extractOutlineSymbols` for ATX levels 1–6. Backtick and tilde fences hide headings until a matching run at least as long closes them. Normalize spacing and closing hashes. A stack tracks immediate parents. Sections end before the next equal or shallower heading or at EOF, excluding trailing blanks. Omit prose and imports.
 - **Reads** check each path and cache text, lines and lazy symbols per canonical file per batch. Choose a range or a nonblank, control-free `symbol` (≤256 characters) in any supported outline language, including Kotlin, Java and C#. Match case exactly with `name`, `Parent.name`, `Parent::name` or `Parent:name`. An unqualified type name selects the type over a same-named constructor when this leaves one match; use `Type.Type` to select its constructor. Offer up to 15 hints with ranges for ambiguity. Unknown ends select one line. Unsupported files need ranges. Open ranges default to 200 lines. Cap items at 400. Label even blank lines (`L42: `) unless disabled. Resume at `nextStartLine` without `symbol` after a cut, skipping the remainder of a UTF-8-safe first-line preview. `remainingItems` counts pending items.
-- **Diff** defaults to working changes and only then lists up to 100 fenced untracked paths. Choose at most one of `staged: true`, `baseRef` (to working tree) or `commit` (against first parent or empty tree for roots). Return short commit hash, subject (≤256 characters) and ISO committer date. Cut at line boundaries.
+- **Diff** defaults to working changes and lists up to 100 fenced untracked paths. Choose at most one of `staged: true`, `baseRef` (to working tree) or `commit` (against first parent or empty tree for roots). `includeUntracked: true` is allowed in working-tree and `baseRef` modes (rejected with `staged: true` or `commit`); `gitUntracked` routes each candidate through `WorkspaceFence.assertReadableTextFile` to emit synthetic unified `new file mode 100644` patches or merged `statOnly` counts bounded by `maxBytes`. Return short commit hash, subject (≤256 characters) and ISO committer date. Cut at line boundaries.
 
 ## Local security boundary
 
@@ -103,7 +103,7 @@ Both bind only `127.0.0.1`, use a fresh 32-byte random hex token by default and 
 
 `permaCommand` offers setup or existing config before `latchCommand` connects. Unconfigured noninteractive starts fail. Reject credentials, queries and MCP paths in relay bases. The Worker requires `DIRPEEK_SECRET` and strips MCP credentials before forwarding. `GET /ws` requires Bearer auth and upgrade (`426`).
 
-**Treat the sticky MCP URL as an operator-only credential.** In v0.8.0, `/mcp` and `/ws` share `DIRPEEK_SECRET`. Anyone with the URL can read every latched workspace and use the secret to connect or replace sessions on `/ws`. Separate MCP read tokens and WebSocket registration tokens are planned for a future release.
+**Treat the sticky MCP URL as an operator-only credential.** Since v0.8.0, `/mcp` and `/ws` share `DIRPEEK_SECRET`. Anyone with the URL can read every latched workspace and use the secret to connect or replace sessions on `/ws`. Separate MCP read tokens and WebSocket registration tokens are planned for a future release.
 
 - The singleton `default` supports concurrent hibernating sockets without a dirpeek workspace count cap. `workspaceSockets` restores active entries from socket attachments. `workspaceRouting` validates tool names, argument objects and workspace selectors before routing. Discovery and routing errors bypass local audit. Relay-handled `tools/call` notifications with an omitted ID receive an empty `202`, including validation failures. Explicit `id: null` receives a JSON-RPC response. Other MCP methods go to the first sorted workspace.
 - The CLI sends `X-Dirpeek-Workspace`, a latch UUID in `X-Dirpeek-Session-Id` and the SHA-256 hex digest of the canonical root in `X-Dirpeek-Workspace-Key`. The raw root stays local during registration. Only a user-supplied alias sets `X-Dirpeek-Workspace-Explicit: 1`. Attachments preserve the assigned name, key, explicit flag and session ID across hibernation.
@@ -134,5 +134,6 @@ Bare `dirpeek` prints the menu offline. Single `c` copies and `r` reveals the UR
 7. Compact ranges, imports, numbered symbol reads, commit diffs and `serve`.
 8. Kotlin, Java and C# outlines and symbol reads.
 9. Multi-workspace latching, discovery and selection on a shared permanent URL.
+10. Tool ergonomics: `search` `ignoreCase`, `git_diff` fenced `includeUntracked` patches and stats, and clearer `read_lines`/`outline` schemas.
 
 Future work includes a zero-JS `/view/` with ephemeral 256-bit tokens, the same fence, no indexing and no caching. Public release follows security, interoperability and release review.
