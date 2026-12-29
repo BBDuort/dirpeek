@@ -51,11 +51,16 @@ interface RawSearchSpan {
 function findLiteralMatchingLineIndices(
   lines: readonly string[],
   pattern: string,
+  ignoreCase: boolean,
 ): readonly number[] {
   const indices: number[] = [];
   for (let index = ZERO; index < lines.length; index += ONE) {
     const lineText = lines[index];
-    if (lineText !== undefined && lineText.includes(pattern)) {
+    if (lineText === undefined) {
+      continue;
+    }
+    const haystack = ignoreCase ? lineText.toLowerCase() : lineText;
+    if (haystack.includes(pattern)) {
       indices.push(index);
     }
   }
@@ -93,6 +98,7 @@ function formatSearchSpan(
   lines: readonly string[],
   span: RawSearchSpan,
   literalPattern: string | undefined,
+  ignoreCase: boolean,
 ): SearchHunk {
   const matchSet = new Set<number>(span.matchIndices);
   const formattedLines: string[] = [];
@@ -102,7 +108,8 @@ function formatSearchSpan(
     const rawLine = lines[lineIdx] ?? "";
     let focusOffset: number | undefined;
     if (matchSet.has(lineIdx) && literalPattern !== undefined) {
-      const found = rawLine.indexOf(literalPattern);
+      const haystack = ignoreCase ? rawLine.toLowerCase() : rawLine;
+      const found = haystack.indexOf(literalPattern);
       if (found >= ZERO) {
         focusOffset = found;
       }
@@ -178,6 +185,7 @@ export async function executeSearchTool(
   }
 
   const mode: SearchMode = input.mode ?? "literal";
+  const ignoreCase = input.ignoreCase ?? false;
   const filesOnly = input.filesOnly ?? false;
   const globMatcher: GlobMatcher | null =
     input.glob !== undefined ? compileGlobMatcher(input.glob) : null;
@@ -196,9 +204,14 @@ export async function executeSearchTool(
   const regexTimeoutMs = options.regexTimeoutMs ?? SEARCH_REGEX_TIMEOUT_MS;
   const regexMatcher: BoundedRegexMatcher | null =
     mode === "regex"
-      ? createBoundedRegexMatcher(input.pattern, regexTimeoutMs)
+      ? createBoundedRegexMatcher(input.pattern, regexTimeoutMs, ignoreCase)
       : null;
-  const literalPattern = mode === "literal" ? input.pattern : undefined;
+  const literalPattern =
+    mode === "literal"
+      ? ignoreCase
+        ? input.pattern.toLowerCase()
+        : input.pattern
+      : undefined;
 
   try {
     const resolvedStart = await fence.resolveAllowedPath(input.subpath);
@@ -239,7 +252,11 @@ export async function executeSearchTool(
       const matchingIndices =
         regexMatcher !== null
           ? await regexMatcher.matchLines(lines)
-          : findLiteralMatchingLineIndices(lines, input.pattern);
+          : findLiteralMatchingLineIndices(
+              lines,
+              literalPattern ?? input.pattern,
+              ignoreCase,
+            );
 
       if (matchingIndices.length === ZERO) {
         return;
@@ -313,7 +330,7 @@ export async function executeSearchTool(
 
       let budgetExhausted = false;
       for (const span of rawSpans) {
-        const fullHunk = formatSearchSpan(lines, span, literalPattern);
+        const fullHunk = formatSearchSpan(lines, span, literalPattern, ignoreCase);
         if (fitsCandidate([fullHunk], span.matchIndices.length)) {
           fileHunks.push(fullHunk);
           totalHitCount += span.matchIndices.length;
@@ -333,7 +350,7 @@ export async function executeSearchTool(
             reducedContext,
           );
           const reducedHunks = reducedSpans.map((reducedSpan) =>
-            formatSearchSpan(lines, reducedSpan, literalPattern),
+            formatSearchSpan(lines, reducedSpan, literalPattern, ignoreCase),
           );
           if (fitsCandidate(reducedHunks, span.matchIndices.length)) {
             fileHunks.push(...reducedHunks);
@@ -349,7 +366,7 @@ export async function executeSearchTool(
             const nextIndices = [...fittedMatchIndices, matchIndex];
             const zeroCtxSpans = groupMatchSpans(lines.length, nextIndices, ZERO);
             const zeroCtxHunks = zeroCtxSpans.map((zeroSpan) =>
-              formatSearchSpan(lines, zeroSpan, literalPattern),
+              formatSearchSpan(lines, zeroSpan, literalPattern, ignoreCase),
             );
             if (fitsCandidate(zeroCtxHunks, nextIndices.length)) {
               fittedMatchIndices.push(matchIndex);
@@ -364,7 +381,7 @@ export async function executeSearchTool(
               ZERO,
             );
             const finalHunks = finalSpans.map((finalSpan) =>
-              formatSearchSpan(lines, finalSpan, literalPattern),
+              formatSearchSpan(lines, finalSpan, literalPattern, ignoreCase),
             );
             fileHunks.push(...finalHunks);
             totalHitCount += fittedMatchIndices.length;

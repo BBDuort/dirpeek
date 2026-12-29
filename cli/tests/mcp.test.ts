@@ -308,13 +308,24 @@ describe("MCP JSON-RPC dispatcher", () => {
     expect(treeDef?.inputSchema.properties["includeGit"]?.type).toBe("boolean");
 
     const searchDef = listResult.tools.find((tool) => tool.name === "search");
+    expect(searchDef?.inputSchema.properties["ignoreCase"]).toMatchObject({
+      type: "boolean",
+      default: false,
+    });
     expect(searchDef?.inputSchema.properties["glob"]?.type).toBe("string");
     expect(searchDef?.inputSchema.properties["filesOnly"]?.type).toBe("boolean");
 
     const readDef = listResult.tools.find((tool) => tool.name === "read_lines");
     expect(readDef?.inputSchema.properties["lineNumbers"]).toMatchObject({ type: "boolean", default: true });
     expect(readDef?.inputSchema.properties["items"]?.items).toMatchObject({
-      properties: { symbol: { type: "string" } },
+      properties: {
+        symbol: { type: "string" },
+        endLine: {
+          type: "integer",
+          minimum: FIRST_LINE_NUMBER,
+          description: expect.stringMatching(/clamps to EOF/i),
+        },
+      },
     });
     const diffDef = listResult.tools.find((tool) => tool.name === "git_diff");
     expect(diffDef?.inputSchema.properties["commit"]?.type).toBe("string");
@@ -322,6 +333,7 @@ describe("MCP JSON-RPC dispatcher", () => {
     expect(diffDef?.inputSchema.properties["statOnly"]?.type).toBe("boolean");
 
     const outlineDef = listResult.tools.find((tool) => tool.name === "outline");
+    expect(outlineDef?.description).toMatch(/Luau/);
     expect(outlineDef?.description).toMatch(/Markdown.*\.md.*\.markdown/);
     expect(outlineDef?.inputSchema.properties["subpath"]?.type).toBe("string");
     expect(outlineDef?.inputSchema.properties["glob"]?.type).toBe("string");
@@ -457,6 +469,17 @@ describe("MCP JSON-RPC dispatcher", () => {
     })) as JsonRpcErrorResponse;
     expect(badSearchFilesOnly.error.code).toBe(INVALID_PARAMS);
 
+    const badSearchIgnoreCase = (await dispatcher.dispatch({
+      jsonrpc: JSON_RPC_VERSION,
+      id: "bad-search-ignore-case",
+      method: "tools/call",
+      params: {
+        name: "search",
+        arguments: { pattern: "ok", ignoreCase: "yes" },
+      },
+    })) as JsonRpcErrorResponse;
+    expect(badSearchIgnoreCase.error.code).toBe(INVALID_PARAMS);
+
     const badOutlineParam = (await dispatcher.dispatch({
       jsonrpc: JSON_RPC_VERSION,
       id: "bad-outline-1",
@@ -502,6 +525,21 @@ describe("MCP JSON-RPC dispatcher", () => {
     const searchFilesOnlyCall = searchFilesOnlyResp.result as McpToolCallResult;
     expect(searchFilesOnlyCall.isError).toBeUndefined();
     expect(searchFilesOnlyCall.content[ZERO]?.text).toBe("src/index.ts (1 match, first L1)");
+
+    const searchIgnoreCaseResp = (await dispatcher.dispatch({
+      jsonrpc: JSON_RPC_VERSION,
+      id: "search-ignore-case",
+      method: "tools/call",
+      params: {
+        name: "search",
+        arguments: { pattern: "OK", ignoreCase: true, subpath: "src/index.ts" },
+      },
+    })) as JsonRpcSuccessResponse;
+    const searchIgnoreCaseCall = searchIgnoreCaseResp.result as McpToolCallResult;
+    expect(searchIgnoreCaseCall.isError).toBeUndefined();
+    expect(searchIgnoreCaseCall.content[ZERO]?.text).toBe(
+      "=== src/index.ts ===\nL1* export const ok = true;",
+    );
   });
 
   it("keeps a plain-text read and its continuation within DEFAULT_RESPONSE_BYTE_BUDGET", async () => {

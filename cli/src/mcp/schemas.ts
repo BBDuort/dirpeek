@@ -123,6 +123,11 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
           enum: ["literal", "regex"],
           default: "literal",
         },
+        ignoreCase: {
+          type: "boolean",
+          description: "Case-insensitive matching.",
+          default: false,
+        },
         subpath: {
           type: "string",
           description: "Relative file or directory.",
@@ -199,7 +204,7 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
               },
               endLine: {
                 type: "integer",
-                description: "Last line.",
+                description: "Last line (clamps to EOF).",
                 minimum: FIRST_LINE_NUMBER,
               },
             },
@@ -266,7 +271,7 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
     name: TOOL_OUTLINE,
     annotations: READ_ONLY_TOOL_ANNOTATIONS,
     description:
-      "Code signatures and Markdown ATX headings (.md, .markdown) by file, 1-based ranges, no bodies.",
+      "Signatures for TS/JS, Python, Rust, Luau, Go, C/C++, Kotlin, Java, C#, and Markdown ATX headings (.md, .markdown); 1-based ranges, no bodies.",
     inputSchema: {
       type: "object",
       properties: {

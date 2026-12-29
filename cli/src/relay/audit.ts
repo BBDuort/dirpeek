@@ -122,6 +122,9 @@ function summarizeToolArguments(
       if (args["mode"] === "literal" || args["mode"] === "regex") {
         parts.push(`mode=${args["mode"]}`);
       }
+      if (args["ignoreCase"] === true) {
+        parts.push("ignoreCase=true");
+      }
       if (typeof args["glob"] === "string" && args["glob"].length > ZERO) {
         parts.push(`glob=${args["glob"]}`);
       }

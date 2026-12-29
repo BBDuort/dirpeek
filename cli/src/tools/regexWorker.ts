@@ -4,6 +4,8 @@ import {
   ERROR_MESSAGE_SEARCH_REGEX_WORKER_FAILED,
   NEWLINE_CHAR,
   ONE,
+  SEARCH_REGEX_FLAGS_DEFAULT,
+  SEARCH_REGEX_FLAGS_IGNORE_CASE,
   SEARCH_REGEX_TIMEOUT_MS,
   ZERO,
 } from "../constants.js";
@@ -11,7 +13,7 @@ import { ToolExecutionError } from "../errors.js";
 
 const REGEX_WORKER_SCRIPT = [
   'const { parentPort, workerData } = require("node:worker_threads");',
-  "const compiled = new RegExp(workerData.pattern);",
+  "const compiled = new RegExp(workerData.pattern, workerData.flags);",
   'parentPort.on("message", (request) => {',
   "  const matches = [];",
   "  const lines = request.lines;",
@@ -38,9 +40,13 @@ export interface BoundedRegexMatcher {
 export function createBoundedRegexMatcher(
   pattern: string,
   timeoutMs: number = SEARCH_REGEX_TIMEOUT_MS,
+  ignoreCase: boolean = false,
 ): BoundedRegexMatcher {
+  const flags = ignoreCase
+    ? SEARCH_REGEX_FLAGS_IGNORE_CASE
+    : SEARCH_REGEX_FLAGS_DEFAULT;
   try {
-    new RegExp(pattern);
+    new RegExp(pattern, flags);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     throw new ToolExecutionError(`Invalid regex pattern: ${message}`);
@@ -63,7 +69,7 @@ export function createBoundedRegexMatcher(
     if (worker === null) {
       worker = new Worker(REGEX_WORKER_SCRIPT, {
         eval: true,
-        workerData: { pattern },
+        workerData: { pattern, flags },
       });
     }
     return worker;

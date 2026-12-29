@@ -156,6 +156,7 @@ export type SearchMode = "literal" | "regex";
 export interface SearchToolInput {
   pattern: string;
   mode?: SearchMode;
+  ignoreCase?: boolean;
   subpath?: string;
   glob?: string;
   filesOnly?: boolean;

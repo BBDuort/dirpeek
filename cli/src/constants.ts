@@ -112,6 +112,8 @@ export const ESCAPE_UNICODE8_SLICE_LENGTH = 8;
 export const MIN_QUOTED_TOKEN_LENGTH = 2;
 
 export const SEARCH_REGEX_TIMEOUT_MS = 2000;
+export const SEARCH_REGEX_FLAGS_DEFAULT = "";
+export const SEARCH_REGEX_FLAGS_IGNORE_CASE = "i";
 export const ERROR_MESSAGE_INTERNAL_WORKSPACE_READ =
   "Internal workspace read error";
 export const ERROR_MESSAGE_SEARCH_REGEX_TIMEOUT =

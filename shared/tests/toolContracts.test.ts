@@ -185,6 +185,7 @@ describe("tool contracts", () => {
 
     const searchInput: SearchToolInput = {
       pattern: "export",
+      ignoreCase: true,
       glob: "src/**/*.ts",
       filesOnly: true,
     };
@@ -202,6 +203,7 @@ describe("tool contracts", () => {
       truncated: false,
       byteLength: SAMPLE_BYTE_LENGTH,
     };
+    expect(searchInput.ignoreCase).toBe(true);
     expect(searchInput.glob).toBe("src/**/*.ts");
     expect(searchInput.filesOnly).toBe(true);
     expect(searchOutput.matches).toEqual([]);

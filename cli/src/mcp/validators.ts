@@ -166,6 +166,7 @@ const TREE_KEYS = new Set([
 const SEARCH_KEYS = new Set([
   "pattern",
   "mode",
+  "ignoreCase",
   "subpath",
   "glob",
   "filesOnly",
@@ -240,6 +241,7 @@ export function validateSearchInput(args: unknown, workspaceName?: string): Sear
     mode = rawArgs["mode"];
   }
 
+  const ignoreCase = readOptionalBoolean(rawArgs, "ignoreCase", TOOL_SEARCH);
   const subpath = readOptionalString(rawArgs, "subpath", TOOL_SEARCH);
   const glob = readOptionalString(rawArgs, "glob", TOOL_SEARCH);
   if (glob !== undefined) {
@@ -264,6 +266,7 @@ export function validateSearchInput(args: unknown, workspaceName?: string): Sear
   return {
     pattern,
     ...(mode !== undefined ? { mode } : {}),
+    ...(ignoreCase !== undefined ? { ignoreCase } : {}),
     ...(subpath !== undefined ? { subpath } : {}),
     ...(glob !== undefined ? { glob } : {}),
     ...(filesOnly !== undefined ? { filesOnly } : {}),
