@@ -104,12 +104,22 @@ export function validateGitBaseRefSyntax(ref: string, field: RefField = "baseRef
   }
 }
 
-export function validateGitDiffRefs({ staged, baseRef, commit }: GitDiffToolInput): void {
+export function validateGitDiffRefs({
+  staged,
+  baseRef,
+  commit,
+  includeUntracked,
+}: GitDiffToolInput): void {
   if (commit !== undefined && (staged || baseRef !== undefined)) {
     throw new InvalidParamsError('Cannot combine "commit" with "staged"=true or "baseRef" in git_diff');
   }
   if (staged && baseRef !== undefined) {
     throw new InvalidParamsError('Cannot combine "staged"=true with "baseRef" in git_diff');
+  }
+  if (includeUntracked && (staged || commit !== undefined)) {
+    throw new InvalidParamsError(
+      'Cannot combine "includeUntracked"=true with "staged"=true or "commit" in git_diff',
+    );
   }
   if (baseRef !== undefined) {
     validateGitBaseRefSyntax(baseRef);

@@ -168,6 +168,9 @@ function summarizeToolArguments(
       if (args["statOnly"] === true) {
         parts.push("statOnly=true");
       }
+      if (args["includeUntracked"] === true) {
+        parts.push("includeUntracked=true");
+      }
       const rawPaths = args["paths"];
       if (Array.isArray(rawPaths)) {
         const stringPaths = rawPaths.filter(

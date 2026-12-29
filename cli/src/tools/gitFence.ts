@@ -44,8 +44,14 @@ export interface FencedNumstatQueryOptions extends GitDiffQuery {
   readonly runGit?: GitCommandRunner;
 }
 
+export interface FencedSyntheticStatEntry {
+  readonly path: string;
+  readonly addedCount: number;
+}
+
 export interface FencedDiffStatOptions extends FencedNumstatQueryOptions {
   readonly maxBytes: number;
+  readonly extraEntries?: readonly FencedSyntheticStatEntry[];
 }
 
 export interface FencedNumstatEntry {
@@ -375,8 +381,9 @@ export async function collectFencedDiffStat(
   options: FencedDiffStatOptions,
 ): Promise<FencedDiffStatResult> {
   const entries = await collectFencedNumstatEntries(fence, options);
+  const extraEntries = options.extraEntries ?? [];
 
-  if (entries.length === ZERO) {
+  if (entries.length === ZERO && extraEntries.length === ZERO) {
     return {
       diffStat: "",
       truncated: false,
@@ -410,6 +417,11 @@ export async function collectFencedDiffStat(
     );
     totalInsertions += entry.addedCount;
     totalDeletions += entry.deletedCount;
+  }
+
+  for (const extra of extraEntries) {
+    statLines.push(`${extra.path} | +${extra.addedCount} -${ZERO}`);
+    totalInsertions += extra.addedCount;
   }
 
   if (statLines.length === ZERO) {

@@ -248,6 +248,12 @@ export const MCP_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
           description: "Fenced stats only.",
           default: false,
         },
+        includeUntracked: {
+          type: "boolean",
+          description:
+            "Include synthetic new-file patches or stats for fenced untracked text files (working tree or baseRef; disallowed with staged=true or commit).",
+          default: false,
+        },
         paths: {
           type: "array",
           description: "Literal workspace-relative paths, including deletions and rename sources.",

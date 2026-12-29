@@ -165,6 +165,7 @@ describe("tool contracts", () => {
     const diffInput: GitDiffToolInput = {
       baseRef: "HEAD~1",
       statOnly: true,
+      includeUntracked: true,
       paths: ["src/app.ts"],
     };
     const diffOutput: GitDiffToolOutput = {
@@ -172,6 +173,7 @@ describe("tool contracts", () => {
       staged: false,
       baseRef: "HEAD~1",
       statOnly: true,
+      includeUntracked: true,
       diff: "src/app.ts | +1 -0",
       truncated: false,
       byteLength: SAMPLE_BYTE_LENGTH,
@@ -181,6 +183,8 @@ describe("tool contracts", () => {
 
     expect(diffInput.baseRef).toBe("HEAD~1");
     expect(diffInput.statOnly).toBe(true);
+    expect(diffInput.includeUntracked).toBe(true);
+    expect(diffOutput.includeUntracked).toBe(true);
     expect(diffOutput.untrackedFiles).toEqual(["src/new.ts"]);
 
     const searchInput: SearchToolInput = {

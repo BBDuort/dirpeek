@@ -230,6 +230,7 @@ export interface GitDiffToolInput {
   baseRef?: string;
   commit?: string;
   statOnly?: boolean;
+  includeUntracked?: boolean;
   paths?: readonly string[];
   maxBytes?: number;
 }
@@ -245,6 +246,7 @@ export interface GitDiffToolOutput {
   commit?: string;
   commitInfo?: GitCommitInfo;
   statOnly?: boolean;
+  includeUntracked?: boolean;
   diff: string;
   truncated: boolean;
   byteLength: number;

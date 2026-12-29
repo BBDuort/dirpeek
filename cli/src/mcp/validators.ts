@@ -175,7 +175,15 @@ const SEARCH_KEYS = new Set([
 ]);
 const READ_LINES_KEYS = new Set(["items", "lineNumbers"]);
 const READ_LINES_ITEM_KEYS = new Set(["path", "startLine", "endLine", "symbol"]);
-const GIT_DIFF_KEYS = new Set(["staged", "baseRef", "commit", "statOnly", "paths", "maxBytes"]);
+const GIT_DIFF_KEYS = new Set([
+  "staged",
+  "baseRef",
+  "commit",
+  "statOnly",
+  "includeUntracked",
+  "paths",
+  "maxBytes",
+]);
 const OUTLINE_KEYS = new Set(["subpath", "glob", "maxFiles", "includeImports"]);
 const ALLOWED_TOOL_NAME_SET: ReadonlySet<string> = new Set(ALLOWED_TOOL_NAMES);
 
@@ -341,8 +349,9 @@ export function validateGitDiffInput(args: unknown, workspaceName?: string): Git
   const baseRef = readOptionalString(rawArgs, "baseRef", TOOL_GIT_DIFF);
   const commit = readOptionalString(rawArgs, "commit", TOOL_GIT_DIFF);
   const statOnly = readOptionalBoolean(rawArgs, "statOnly", TOOL_GIT_DIFF);
+  const includeUntracked = readOptionalBoolean(rawArgs, "includeUntracked", TOOL_GIT_DIFF);
 
-  validateGitDiffRefs({ staged, baseRef, commit });
+  validateGitDiffRefs({ staged, baseRef, commit, includeUntracked });
 
   let paths: string[] | undefined;
   if (rawArgs["paths"] !== undefined) {
@@ -373,6 +382,7 @@ export function validateGitDiffInput(args: unknown, workspaceName?: string): Git
     ...(baseRef !== undefined ? { baseRef } : {}),
     ...(commit !== undefined ? { commit } : {}),
     ...(statOnly !== undefined ? { statOnly } : {}),
+    ...(includeUntracked !== undefined ? { includeUntracked } : {}),
     ...(paths !== undefined ? { paths } : {}),
     ...(maxBytes !== undefined ? { maxBytes } : {}),
   };

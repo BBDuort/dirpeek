@@ -331,6 +331,11 @@ describe("MCP JSON-RPC dispatcher", () => {
     expect(diffDef?.inputSchema.properties["commit"]?.type).toBe("string");
     expect(diffDef?.inputSchema.properties["baseRef"]?.type).toBe("string");
     expect(diffDef?.inputSchema.properties["statOnly"]?.type).toBe("boolean");
+    expect(diffDef?.inputSchema.properties["includeUntracked"]).toMatchObject({
+      type: "boolean",
+      default: false,
+      description: expect.stringMatching(/synthetic.*untracked|untracked.*synthetic/i),
+    });
 
     const outlineDef = listResult.tools.find((tool) => tool.name === "outline");
     expect(outlineDef?.description).toMatch(/Luau/);
@@ -446,6 +451,59 @@ describe("MCP JSON-RPC dispatcher", () => {
       },
     })) as JsonRpcErrorResponse;
     expect(badStatOnlyType.error.code).toBe(INVALID_PARAMS);
+
+    const badIncludeUntrackedType = (await dispatcher.dispatch({
+      jsonrpc: JSON_RPC_VERSION,
+      id: "bad-diff-7",
+      method: "tools/call",
+      params: {
+        name: "git_diff",
+        arguments: { includeUntracked: "true" },
+      },
+    })) as JsonRpcErrorResponse;
+    expect(badIncludeUntrackedType.error.code).toBe(INVALID_PARAMS);
+
+    const stagedAndUntracked = (await dispatcher.dispatch({
+      jsonrpc: JSON_RPC_VERSION,
+      id: "bad-diff-8",
+      method: "tools/call",
+      params: {
+        name: "git_diff",
+        arguments: { staged: true, includeUntracked: true },
+      },
+    })) as JsonRpcErrorResponse;
+    expect(stagedAndUntracked.error.code).toBe(INVALID_PARAMS);
+
+    const commitAndUntracked = (await dispatcher.dispatch({
+      jsonrpc: JSON_RPC_VERSION,
+      id: "bad-diff-9",
+      method: "tools/call",
+      params: {
+        name: "git_diff",
+        arguments: { commit: "HEAD", includeUntracked: true },
+      },
+    })) as JsonRpcErrorResponse;
+    expect(commitAndUntracked.error.code).toBe(INVALID_PARAMS);
+
+    await writeWorkspaceFile(ws.root, "src/fresh.ts", "export const fresh = 1;\n");
+    const includeUntrackedResp = (await dispatcher.dispatch({
+      jsonrpc: JSON_RPC_VERSION,
+      id: "diff-untracked-1",
+      method: "tools/call",
+      params: {
+        name: "git_diff",
+        arguments: { includeUntracked: true },
+      },
+    })) as JsonRpcSuccessResponse;
+    const includeUntrackedCall = includeUntrackedResp.result as McpToolCallResult;
+    expect(includeUntrackedCall.isError).toBeUndefined();
+    const includeUntrackedText = includeUntrackedCall.content[ZERO]?.text ?? "";
+    expect(includeUntrackedText).toContain("[includeUntracked]");
+    expect(includeUntrackedText).toContain("diff --git a/src/fresh.ts b/src/fresh.ts");
+    expect(includeUntrackedText).toContain("new file mode 100644");
+    expect(includeUntrackedText).toContain("@@ -0,0 +1,1 @@");
+    expect(includeUntrackedText).toContain("+export const fresh = 1;");
+    expect(includeUntrackedText).not.toContain("\nuntracked:");
 
     const badSearchGlob = (await dispatcher.dispatch({
       jsonrpc: JSON_RPC_VERSION,

@@ -172,4 +172,34 @@ describe("git_diff presentation", () => {
     expect(presentGitDiff({ ...diff, statOnly: true, staged: true })).toBe("[staged statOnly]\n(no changes)");
     expect(presentGitDiff({ ...diff, baseRef: "main" })).toBe("[baseRef=main]\n(no changes)");
   });
+
+  it("includes includeUntracked metadata and omits the redundant untracked list", () => {
+    expect(presentGitDiff({
+      ...diff,
+      includeUntracked: true,
+      diff: code,
+      untrackedFiles: ["new.ts"],
+    })).toBe(`[includeUntracked]\n${code}`);
+    expect(presentGitDiff({
+      ...diff,
+      baseRef: "main",
+      statOnly: true,
+      includeUntracked: true,
+      excludedFiles: ONE,
+      diff: "new.ts | +1 -0\n1 file changed, 1 insertion(+), 0 deletions(-)",
+      untrackedFiles: ["new.ts"],
+    })).toBe(
+      "[baseRef=main statOnly includeUntracked excluded=1]\nnew.ts | +1 -0\n1 file changed, 1 insertion(+), 0 deletions(-)",
+    );
+    expect(presentGitDiff({
+      ...diff,
+      includeUntracked: true,
+      untrackedFiles: [],
+    })).toBe("[includeUntracked]\n(no changes)");
+    expect(presentGitDiff({
+      ...diff,
+      includeUntracked: false,
+      untrackedFiles: ["new.ts"],
+    })).toBe("untracked:\nnew.ts");
+  });
 });

@@ -94,9 +94,10 @@ export function presentGitDiff(
     info && result.commit?.toLowerCase() !== info.hash.toLowerCase() && info.hash,
     info && `${info.date} ${info.subject}`,
     result.statOnly && "statOnly",
+    result.includeUntracked && "includeUntracked",
     result.excludedFiles && `excluded=${result.excludedFiles}`,
   ].filter(Boolean).join(" ");
-  const untracked = result.untrackedFiles?.length
+  const untracked = !result.includeUntracked && result.untrackedFiles?.length
     ? `untracked:\n${result.untrackedFiles.join(NEWLINE_CHAR)}`
     : "";
   const body = joinBlocks(result.diff, untracked) || "(no changes)";
